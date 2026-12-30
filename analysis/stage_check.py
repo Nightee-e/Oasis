@@ -13,10 +13,20 @@ LIMIT = 50_000_000
 
 def inspect(row):
     case = row["case"]
-    rate = model["MODES"][case]
+    admission = case in "ORQX"
+    mode = "M" if admission else case
+    rate = model["MODES"][mode]
     swap = rate > 0 and row["trial"] % 2 == 0
     assert row["stage_swap"] == swap and row["stage_rate"] == rate
-    plan = model["schedule"](case, int(swap))
+    plan = model["schedule"](mode, int(swap))
+    omissions = {}
+    if admission:
+        assert row["stage_expire"] == (case in "RX") and row["stage_one_pending"] == (case in "QX")
+        for g, lane, hop, stamp in row["stage_omissions_ns"]:
+            assert lane in (0, 1) and hop in (0, 1) and (g, lane+61) not in omissions
+            assert 0 <= stamp <= 5_000_000_000-g*25_000_000
+            omissions[g, lane+61] = hop, stamp
+    prior = {}
     paths = row["stage_path_ns"]
     assert len(paths) == (160 if rate else 0)
     count = Counter()
@@ -24,12 +34,33 @@ def inspect(row):
     for g, pair in enumerate(paths):
         assert len(pair) == 2
         n = 0
+        started = False
         for lane, path in enumerate(pair, 61):
             assert plan[lane][g] == int(path is not None)
             if path is None:
                 continue
             count["planned"] += 1
             a, b, c, d, reply1, reply2 = path
+            omitted = omissions.pop((g, lane), None)
+            if omitted is not None:
+                hop, stamp = omitted
+                if hop == 0:
+                    assert case in "QX" and lane in prior and path == [None]*6
+                    count["busy"] += 1
+                    count["busy_before_reply"] += prior[lane] > g*25_000_000 + stamp
+                else:
+                    assert case in "RX" and b is not None and b <= stamp and stamp > LIMIT
+                    assert c is None and d is None and reply2 is None
+                    count["expired"] += 1
+            if admission:
+                assert (a is None) == (omitted is not None and omitted[0] == 0)
+                assert (b is not None and c is None) == (omitted is not None and omitted[0] == 1)
+                if case in "RX":
+                    assert c is None or c <= LIMIT
+                if case in "QX" and a is not None:
+                    assert lane not in prior or prior[lane] <= 25_000_000*g + a
+                    end = reply1 if reply1 is not None else 6_000_000_001
+                    prior[lane] = 25_000_000*g + (end if end >= 0 else -end-1)
             assert all(t is None or 0 <= t <= 5_000_000_000-g*25_000_000 for t in path[:4])
             for prev, curr in zip(path, path[1:4]):
                 assert curr is None or (prev is not None and prev <= curr)
@@ -41,7 +72,9 @@ def inspect(row):
                         assert sent is not None and -1-status >= sent
                         count["errors"] += 1
             count["first_calls"] += a is not None
+            started |= a is not None
             count["forwarded"] += c is not None
+            count["late_calls"] += c is not None and c > LIMIT
             count["first_by_50"] += b is not None and b <= LIMIT
             count["observed"] += d is not None
             count["acks"] += sum(x is not None and x >= 0 for x in path[4:])
@@ -49,8 +82,10 @@ def inspect(row):
                 n += 1
                 count[f"via_{lane}"] += 1
         seen.append(n > 0)
+        count["unsent"] += not started
         count["timely_paths"] += n
         count["both"] += n == 2
+    assert not omissions
     count["timely"] = sum(seen)
     assert count["timely"] + count["both"] == count["timely_paths"]
     longest = max((len(list(block)) for ok, block in groupby(seen) if not ok), default=0)
@@ -81,11 +116,12 @@ def inspect(row):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Run without -O")
-    lines = (HERE/"stage-observations.jsonl").read_text(encoding="utf-8").splitlines()
-    rows = [json.loads(line) for line in lines]
-    feedback["check_split"](rows, model["ORDER"], layout="B")
-    for case in model["MODES"]:
-        group = [r for r in rows if r["case"] == case]
-        counts, runs = zip(*(inspect(r) for r in group))
-        print(case, "on time per trial", [c["timely"] for c in counts],
-              "longest missing per trial", runs, "totals", dict(sum(counts, Counter())))
+    for batch, order in (("stage", model["ORDER"]), ("admission", ("ORXQ", "RQOX", "QXRO", "XOQR"))):
+        lines = (HERE/f"{batch}-observations.jsonl").read_text(encoding="utf-8").splitlines()
+        rows = [json.loads(line) for line in lines]
+        feedback["check_split"](rows, order, layout="B")
+        for case in order[0]:
+            group = [r for r in rows if r["case"] == case]
+            counts, runs = zip(*(inspect(r) for r in group))
+            print(case, "on time per trial", [c["timely"] for c in counts],
+                  "longest missing per trial", runs, "totals", dict(sum(counts, Counter())))
