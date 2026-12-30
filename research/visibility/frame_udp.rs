@@ -92,11 +92,11 @@ fn read(w: &[u8],hz: usize,width: usize,fast: bool) -> Option<(usize,[Frame;8])>
     Some((tick*GROUPS+slot/8,result))
 }
 
-fn measure(hz: usize,width: usize,output: File,plan: u8,fast: bool) {
-    let bins = phases(hz,plan);
-    let count = GROUPS*hz;
-    let frames: Vec<_> = (0..hz*N).map(|i|sample(i,hz)).collect();
-    for f in &frames {f.check().unwrap()}
+fn global_index(j: usize,lane: usize,lanes: usize) -> usize {j*lanes+lane}
+
+fn pair(hz: usize,width: usize,fast: bool,bins: &[usize],frames: &[Frame],
+        base: Instant,lane: usize,lanes: usize) -> (Vec<[u64;2]>,Vec<u64>,[u64;3]) {
+    let count = GROUPS*hz/lanes;
     let mut calls = vec![[0u64;2];count];
     let mut seen = vec![0u64;count];
     let mut bad = 0u64;
@@ -108,7 +108,6 @@ fn measure(hz: usize,width: usize,output: File,plan: u8,fast: bool) {
     recv.connect(sender.local_addr().unwrap()).unwrap();
     recv.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
     let done = AtomicBool::new(false);
-    let base = Instant::now()+Duration::from_millis(100);
     let stamp = ||base.elapsed().as_nanos() as u64;
     thread::scope(|scope| {
         let handle = scope.spawn(|| {
@@ -126,7 +125,8 @@ fn measure(hz: usize,width: usize,output: File,plan: u8,fast: bool) {
                 };
                 let Some((i,decoded)) = read(&buffer[..n],hz,width,fast) else {bad+=1;continue};
                 let at = stamp();
-                if seen[i]!=0 {duplicate+=1;continue}
+                assert_eq!(i%lanes,lane);
+                if seen[i/lanes]!=0 {duplicate+=1;continue}
                 for (j,f) in decoded.iter().enumerate() {
                     let src = &frames[i*8+j];
                     assert_eq!((src.seq,src.micros),(f.seq,f.micros));
@@ -139,7 +139,7 @@ fn measure(hz: usize,width: usize,output: File,plan: u8,fast: bool) {
                         }
                     }
                 }
-                seen[i]=at;
+                seen[i/lanes]=at;
             }
         });
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -147,7 +147,8 @@ fn measure(hz: usize,width: usize,output: File,plan: u8,fast: bool) {
             let w = &mut bytes[..PREFIX+width*8];
             let mut prev = None;
             for (i,pair) in calls.iter_mut().enumerate() {
-                let target = nominal(i,hz,&bins);
+                let i = global_index(i,lane,lanes);
+                let target = nominal(i,hz,bins);
                 if prev!=Some(target) {
                     let wait = base+Duration::from_nanos(target);
                     while let Some(d) = wait.checked_duration_since(Instant::now()) {
@@ -155,7 +156,7 @@ fn measure(hz: usize,width: usize,output: File,plan: u8,fast: bool) {
                     }
                     prev = Some(target);
                 }
-                write(w,i,width,&frames,fast);
+                write(w,i,width,frames,fast);
                 pair[0]=stamp();
                 match sender.send(w) {
                     Ok(n) => {pair[1]=stamp();assert_eq!(n,w.len())}
@@ -167,30 +168,68 @@ fn measure(hz: usize,width: usize,output: File,plan: u8,fast: bool) {
         handle.join().unwrap();
         if let Err(e) = result {std::panic::resume_unwind(e)}
     });
+    (calls,seen,[failures,bad,duplicate])
+}
+
+fn measure(hz: usize,width: usize,output: File,plan: u8,fast: bool,lanes: usize) {
+    let bins = phases(hz,plan);
+    let frames: Vec<_> = (0..hz*N).map(|i|sample(i,hz)).collect();
+    for f in &frames {f.check().unwrap()}
+    let base = Instant::now()+Duration::from_millis(100);
+    let run = |lane|pair(hz,width,fast,&bins,&frames,base,lane,lanes);
+    let traces = if lanes==1 {vec![run(0)]} else {
+        thread::scope(|scope| {
+            let other = scope.spawn(||run(1));
+            vec![run(0),other.join().unwrap()]
+        })
+    };
     let mut out = BufWriter::new(output);
-    for ([a,b],c) in calls.into_iter().zip(seen) {
-        for x in [a,b,c] {out.write_all(&x.to_le_bytes()).unwrap()}
+    for i in 0..GROUPS*hz {
+        let (calls,seen,_) = &traces[i%lanes];
+        let [a,b] = calls[i/lanes];
+        for x in [a,b,seen[i/lanes]] {out.write_all(&x.to_le_bytes()).unwrap()}
     }
     out.flush().unwrap();
-    println!("{hz},{width},{failures},{bad},{duplicate}");
+    let sum = |k:usize|traces.iter().map(|t|t.2[k]).sum::<u64>();
+    println!("{hz},{width},{},{},{}",sum(0),sum(1),sum(2));
 }
 
 fn main() {
     let mut args: Vec<_> = std::env::args_os().collect();
+    let dual = args.len()>=5 && args.last().unwrap()=="dual";
+    if dual {args.pop();}
     let fast = args.len()>=5 && args.last().unwrap()=="fast";
     if fast {args.pop();}
     assert!(args.len()==4 || (args.len()==5 && (args[4]=="adaptive" || args[4]=="low")),
-            "arguments: 60|90 50|102 new_output_file [adaptive|low] [fast]");
+            "arguments: 60|90 50|102 new_output_file [adaptive|low] [fast] [dual]");
     let hz = args[1].to_str().unwrap().parse().unwrap();
     let width = args[2].to_str().unwrap().parse().unwrap();
     assert!(matches!(hz,60|90) && matches!(width,50|102));
     let plan = if args.len()==4 {0} else if args[4]=="adaptive" {1} else {2};
-    measure(hz,width,File::create_new(&args[3]).unwrap(),plan,fast)
+    measure(hz,width,File::create_new(&args[3]).unwrap(),plan,fast,if dual {2} else {1})
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn both_lanes_keep_the_original_slot_and_tick() {
+        for hz in [60,90] {
+            let bins = phases(hz,2);
+            let mut counts = vec![0;hz*GROUPS];
+            for lane in 0..2 {
+                for j in 0..hz*GROUPS/2 {
+                    let i = global_index(j,lane,2);
+                    assert_eq!(i%GROUPS%2,lane);
+                    assert_eq!(i/2,j);
+                    assert_eq!(global_index(i,0,1),i);
+                    assert_eq!(nominal(i,hz,&bins),((i/GROUPS*100+bins[i%GROUPS])*1_000_000/(hz/10)) as u64);
+                    counts[i]+=1;
+                }
+            }
+            assert!(counts.iter().all(|&c|c==1));
+        }
+    }
     #[test]
     fn malformed_and_edges() {
         for hz in [60,90] {

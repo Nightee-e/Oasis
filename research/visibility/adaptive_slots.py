@@ -81,7 +81,7 @@ def verify(hz,size,k,first,samples,slots):
     return max(samples),max(slots),idle,*even,*odd
 
 
-def generate(hz,size,k,peak=None):
+def generate(hz,size,k,peak=None,margin=0):
     h,tails,_ = m["streams"](hz)
     period = 100*hz
     b = 1250000//hz
@@ -90,15 +90,19 @@ def generate(hz,size,k,peak=None):
     edges = []
     for i,v in enumerate(h):
         reserve = 0 if size==897 and 5<=i%120<=11 else BLOCK-1
+        if margin and size==897:
+            # Restrict the 23-slot search to six short spans to avoid fragmenting tails.
+            wide = any(t-7<=i<=t for t in (372,612,2652,3492,5532,5772))
+            reserve = 0 if wide else BLOCK-1
         edges.append((i,1,(b-v-reserve)//size))
     intervals = []
     for _,i,n,fixed in elastic["pressure"]((h,tails)):
-        cap = (b*n-fixed-3*BLOCK)//size
+        cap = (b*n-fixed-(1 if margin else 3)*BLOCK)//size
         if cap<k*((n+window-2+100)//100):
             intervals.append((i,n,fixed))
             edges.append((i,n,cap))
     for attempt in range(2):
-        solution = win["solve"](period,edges,window,k,k if peak is None else peak)
+        solution = win["solve"](period,edges,window,k,k if peak is None else peak,margin)
         check(solution is not None,"synthesis failed")
         x,y = solution
         nums = [b-a for a,b in zip(x,x[1:]+[x[0]+hz*k])]
