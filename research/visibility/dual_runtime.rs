@@ -1,7 +1,8 @@
 //! Compile a dual timetable to runs of adjacent transmissions using the
 //! bounded queue. Independently verify one circular period of the result.
 //! Experiment only. All times relative to the nominal epoch PLUS J.
-//! At R Mbit/s: one ns = 3*R ticks, one byte = 24000 ticks.
+//! At R Mbit/s and 60 Hz one ns = 3*R ticks, one byte = 24000 ticks.
+//! At 90 Hz both times are scaled by 3 so a ninth of one ms is integral.
 mod egress_queue;
 use egress_queue::{Batch,Egress};
 
@@ -43,7 +44,7 @@ pub struct Plan {
 }
 
 impl Plan {
-    fn jobs(&self) -> Result<(u64,Vec<Job>), &'static str> {
+    fn jobs(&self, fast: bool, spread: bool) -> Result<(u64,Vec<Job>), &'static str> {
         if !(1..=1_000_000).contains(&self.mbps) || self.allowance_ms > 1
             || !matches!(self.reply_bytes,6|64) || (self.fold && self.reply_bytes != 64)
             || !matches!(self.phases.len(),50|100) || !(1..=160).contains(&self.action_bytes)
@@ -51,7 +52,8 @@ impl Plan {
         {
             return Err("invalid plan");
         }
-        let ms = u64::from(self.mbps)*3_000_000;
+        if fast && (self.phases.len() != 100 || self.fold) {return Err("90 Hz settings");}
+        let ms = u64::from(self.mbps)*if fast {9_000_000} else {3_000_000};
         let j = u64::from(self.allowance_ms)*ms;
         let mut jobs = Vec::new();
         let mut add = |ready,deadline,bytes,count,kind| {
@@ -74,12 +76,22 @@ impl Plan {
             } else {(start,start+20)};
             add(a*ms,b*ms,64,count,Kind::Feedback(i));
         }
-        let tick = (50*ms/3)/(self.phases.len() as u64);
+        let samples = if fast {45} else {30};
+        let bin = (500*ms/samples)/(self.phases.len() as u64);
         let mut first = 0;
         for (p,&count) in self.phases.iter().enumerate() {
-            for k in 0..30 {
-                let at = k*(50*ms/3)+p as u64*tick;
-                add(at,at+8*ms,self.action_bytes,count,Kind::Action(first));
+            for k in 0..samples {
+                let at = k*(500*ms/samples)+p as u64*bin;
+                if spread {
+                    let duration = u64::from(self.action_bytes)*3*BYTE;
+                    if duration*u64::from(count) > bin {return Err("phase overflow");}
+                    for i in 0..count {
+                        let time = at+duration/2+duration*u64::from(i);
+                        add(time,time+8*ms,self.action_bytes,1,Kind::Action(first+i));
+                    }
+                } else {
+                    add(at,at+8*ms,self.action_bytes,count,Kind::Action(first));
+                }
             }
             first += count;
         }
@@ -90,7 +102,18 @@ impl Plan {
     /// Build an offline calendar, rejecting overload, early starts, and any
     /// partial or non-cyclic schedule. No packet is admitted before readiness.
     pub fn compile(&self) -> Result<Calendar,&'static str> {
-        let (period,jobs) = self.jobs()?;
+        self.build(false,false)
+    }
+
+    /// 45 samples in 500 ms. The optional stagger assigns each colour an
+    /// individual recurring phase inside its nominal ninth-ms bin.
+    pub fn compile90(&self, spread: bool) -> Result<Calendar,&'static str> {
+        self.build(true,spread)
+    }
+
+    fn build(&self, fast: bool, spread: bool) -> Result<Calendar,&'static str> {
+        let unit = if fast {3*BYTE} else {BYTE};
+        let (period,jobs) = self.jobs(fast,spread)?;
         let mut q = Egress::new(jobs.len()*2,2_000_000,320_000_000);
         let mut now = 0;
         for lap in 0..4 {
@@ -114,11 +137,11 @@ impl Plan {
                 let pkt = q.try_dispatch(|p| {
                     let j = jobs[p.key];
                     if now < p.deadline-(j.due-j.ready) {return Err("early start");}
-                    if now+u64::from(p.bytes)*BYTE > p.deadline {return Err("late finish");}
+                    if now+u64::from(p.bytes)*unit > p.deadline {return Err("late finish");}
                     Ok(())
                 })?.ok_or("empty dispatch")?;
                 let at = now-epoch;
-                let step = u64::from(pkt.bytes)*BYTE;
+                let step = u64::from(pkt.bytes)*unit;
                 now += step;
                 if let Some(r) = runs.last_mut() {
                     if r.job == pkt.key && r.first+r.count == pkt.index
@@ -131,8 +154,8 @@ impl Plan {
                 runs.push(Run {at,job:pkt.key,first:pkt.index,count:1});
             }
             if i != jobs.len() {return Err("release past boundary");}
-            if let Ok(slack) = audit(&jobs,period,&runs) {
-                return Ok(Calendar {period,jobs,runs,slack});
+            if let Ok(slack) = audit(&jobs,period,&runs,unit) {
+                return Ok(Calendar {period,jobs,runs,slack,unit});
             }
         }
         Err("no complete cyclic witness")
@@ -141,14 +164,14 @@ impl Plan {
 
 /// Check the saved period without trusting the warm-up or the scheduler:
 /// disjoint on the circle, every ordinal once, all jobs inside their windows.
-fn audit(jobs: &[Job], period: u64, runs: &[Run]) -> Result<[u64;4],&'static str> {
+fn audit(jobs: &[Job], period: u64, runs: &[Run], unit: u64) -> Result<[u64;4],&'static str> {
     let mut ordinals = vec![Vec::new();jobs.len()];
     let mut slack = [period;4];
     let mut end = 0;
     for r in runs {
         let job = jobs.get(r.job).ok_or("job")?;
         if r.at < end || r.at >= period || r.count == 0 {return Err("overlap");}
-        let time = u64::from(job.bytes)*BYTE*u64::from(r.count);
+        let time = u64::from(job.bytes)*unit*u64::from(r.count);
         end = r.at+time;
         let start = if r.at < job.ready {r.at+period} else {r.at};
         if start+time > job.due {return Err("outside job window");}
@@ -173,6 +196,7 @@ fn audit(jobs: &[Job], period: u64, runs: &[Run]) -> Result<[u64;4],&'static str
 
 pub struct Calendar {
     pub period: u64,
+    pub unit: u64, // ticks per byte
     jobs: Vec<Job>,
     runs: Vec<Run>,
     pub slack: [u64;4],
@@ -180,7 +204,7 @@ pub struct Calendar {
 
 impl Calendar {
     /// Chronological ranges. For Action(base), this run serves colours
-    /// base+run.first through base+run.first+run.count-1 at bytes*BYTE intervals.
+    /// base+run.first through base+run.first+run.count-1 at bytes*unit intervals.
     pub fn iter(&self) -> impl Iterator<Item=(Run,Kind,u32)> + '_ {
         self.runs.iter().map(|&r| (r,self.jobs[r.job].kind,self.jobs[r.job].bytes))
     }
@@ -195,14 +219,26 @@ fn examples() -> impl Iterator<Item=Plan> {
     })
 }
 
+fn fast_examples() -> impl Iterator<Item=(Plan,bool)> {
+    include_str!("ninety-inputs.csv").lines().map(|line| {
+        let a: Vec<u32> = line.split(',').map(|v|v.parse().unwrap()).collect();
+        (Plan {reply_bytes:a[0], allowance_ms:a[1], mbps:a[2], action_bytes:a[3],
+               fold:false, phases:a[5..].to_vec()}, a[4]==1)
+    })
+}
+
 fn main() {
-    println!("reply,J,mbps,action_bytes,fold,colours,runs,opportunities,stage_ticks,reply_ticks,feedback_ticks,friend_ticks");
-    for plan in examples() {
-        let cal = plan.compile().expect("calendar");
+
+    let fast = std::env::args().nth(1).as_deref()==Some("--90");
+    let feature = if fast {"spread"} else {"fold"};
+    println!("reply,J,mbps,action_bytes,{feature},colours,runs,opportunities,stage_ticks,reply_ticks,feedback_ticks,friend_ticks");
+    let settings: Vec<_> = if fast {fast_examples().collect()} else {examples().map(|p|(p,false)).collect()};
+    for (plan,spread) in settings {
+        let cal = if fast {plan.compile90(spread)} else {plan.compile()}.expect("calendar");
         let packets: u32 = cal.iter().map(|(r,_,_)|r.count).sum();
         let [a,b,c,d] = cal.slack;
         println!("{},{},{},{},{},{},{},{},{a},{b},{c},{d}",plan.reply_bytes,plan.allowance_ms,
-                 plan.mbps,plan.action_bytes,plan.fold as u8,plan.phases.iter().sum::<u32>(),
+                 plan.mbps,plan.action_bytes,(plan.fold || spread) as u8,plan.phases.iter().sum::<u32>(),
                  cal.runs.len(),packets);
     }
 }
@@ -249,16 +285,36 @@ mod tests {
     }
 
     #[test]
+    fn full_population_at_ninety_hz() {
+        assert_eq!(fast_examples().count(),8);
+        for (mut plan,spread) in fast_examples() {
+            let cal = plan.compile90(spread).unwrap();
+            assert_eq!(cal.unit,72000);
+            let mut samples = [0u8;10000];
+            for (run,kind,_) in cal.iter() {
+                if let Kind::Action(base) = kind {
+                    for i in 0..run.count {
+                        samples[(base+run.first+i) as usize] += 1;
+                    }
+                }
+            }
+            assert!(samples.iter().all(|&n|n == 45));
+            if plan.action_bytes == 48 {plan.mbps -= 1;} else {plan.action_bytes += 1;}
+            assert!(plan.compile90(spread).is_err());
+        }
+    }
+
+    #[test]
     fn reject_false_certificate() {
         let p = examples().nth(3).unwrap();
         let mut c = p.compile().unwrap();
         c.runs.pop();
-        assert!(audit(&c.jobs,c.period,&c.runs).is_err());
+        assert!(audit(&c.jobs,c.period,&c.runs,BYTE).is_err());
         // Ready at t=90. Appearing at t=2 must mean t=102 on the circle,
         // which is past the deadline. A legitimate tail at t=100 is allowed.
         let job = Job { ready:90*BYTE,due:101*BYTE,bytes:1,count:1,kind:Kind::Reply(0) };
         let r = Run { at:2*BYTE,job:0,first:0,count:1 };
-        assert!(audit(&[job],100*BYTE,&[r]).is_err());
-        assert!(audit(&[job],100*BYTE,&[Run {at:0,..r}]).is_ok());
+        assert!(audit(&[job],100*BYTE,&[r],BYTE).is_err());
+        assert!(audit(&[job],100*BYTE,&[Run {at:0,..r}],BYTE).is_ok());
     }
 }

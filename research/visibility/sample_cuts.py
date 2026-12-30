@@ -119,21 +119,32 @@ def dual_batches(reply, delay, fold=False):
     return jobs
 
 
-def dual_arcs(reply,delay,scale,rate=1000,size=BYTES,fold=False):
+def grid_shape(hz,scale):
+    if hz not in (60,90):
+        raise ValueError("unsupported sample rate")
+    return (3*scale,50*scale) if hz == 60 else (9*scale,100*scale)
+
+
+def dual_arcs(reply,delay,scale,rate=1000,size=BYTES,fold=False,hz=60,spread=False):
     """All relative demand cuts for a virtual shared calendar with phase bins."""
     if (type(rate) is not int or rate <= 0 or type(size) is not int or not 1 <= size <= BYTES
             or type(scale) is not int or scale < 1):
         raise ValueError("invalid rate or friend size")
-    cycle = PERIOD*scale
-    n = 1500*scale
-    span = (60-3*delay)*scale
-    release = 3*delay*scale
-    work = [(a*scale,d*scale,c,b) for a,d,c,b in dual_batches(reply,delay,fold)]
+    tick,cycle = grid_shape(hz,scale)
+    n = 500*tick
+    span = (20-delay)*tick
+    release = delay*tick
+    work = [(a*(tick//3),d*(tick//3),c,b) for a,d,c,b in dual_batches(reply,delay,fold)]
     capacity = 125*rate
-    mean = (n*capacity-3*scale*sum(c*b for _,_,c,b in work))//(3*scale*size*30)
+    mean = (n*capacity-tick*sum(c*b for _,_,c,b in work))//(tick*size*(hz//2))
     if mean < 0:
         raise ValueError("fixed traffic exceeds mean capacity")
     arcs = [Arc(i,(i-1)%cycle,0,-int(i==0),-1,-1,0) for i in range(cycle)]
+    if spread:
+        # Headroom to stagger each bin into actions with one whole transmission
+        # between adjacent starts, including both ends of every bin.
+        for a in range(cycle):
+            arcs.append(Arc(a,(a+1)%cycle,capacity//(tick*size),int(a+1 == cycle),0,1,0))
     # Group windows by nominal sample residue at their start. For a fixed width
     # and residue retain just the largest synchronous load.
     for a in range(cycle):
@@ -149,19 +160,19 @@ def dual_arcs(reply,delay,scale,rate=1000,size=BYTES,fold=False):
                 running += v
                 if running > profile[i]:
                     profile[i] = running
-        for w in range(DEADLINE*scale-release,len(profile)):
-            sessions = a+w+release-DEADLINE*scale+1
+        for w in range(8*tick-release,len(profile)):
+            sessions = a+w+release-8*tick+int(not spread)
             shifts,b = divmod(sessions,cycle)
-            cap = (w*capacity-3*scale*(profile[w]+BYTES*(w<span)))//(3*scale*size)
+            cap = (w*capacity-tick*(profile[w]+BYTES*(w<span)))//(tick*size)-int(spread)
             # If room already fits every phase set at the mean bound skip it.
-            if cap < mean*((w+release-DEADLINE*scale+cycle)//cycle):
+            if cap < mean*((w+release-8*tick+cycle)//cycle):
                 arcs.append(Arc(a,b,cap,shifts,0,w,profile[w]))
     return mean,arcs
 
 
-def phases(reply,delay,scale=1,rate=1000,size=BYTES,fold=False):
-    cycle = PERIOD*scale
-    k,arcs = dual_arcs(reply,delay,scale,rate,size,fold)
+def phases(reply,delay,scale=1,rate=1000,size=BYTES,fold=False,hz=60,spread=False):
+    _,cycle = grid_shape(hz,scale)
+    k,arcs = dual_arcs(reply,delay,scale,rate,size,fold,hz,spread)
     while True:
         path = violation(arcs,k,cycle)
         if not path:
