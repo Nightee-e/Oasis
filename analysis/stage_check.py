@@ -11,6 +11,26 @@ feedback = runpy.run_path(str(HERE/"feedback_check.py"))
 LIMIT = 50_000_000
 
 
+def recovery(offsets):
+    """Compare ordered delivery and independently usable snapshots on the same reads."""
+    ready = ordered = gaps = tail = 0
+    first_miss = restart = None
+    for g, delay in enumerate(offsets):
+        start = g * 25_000_000
+        ready = max(ready, start + delay if delay is not None else float("inf"))
+        ordered += ready <= start + LIMIT
+        if delay is None or delay > LIMIT:
+            if first_miss is None:
+                first_miss = g
+            tail += 1
+        elif tail:
+            if restart is None:
+                restart = g
+            gaps += 1
+            tail = 0
+    return ordered, first_miss, restart, gaps, tail
+
+
 def inspect(row):
     case = row["case"]
     admission = case in "ORQX"
@@ -125,3 +145,9 @@ if __name__ == "__main__":
             counts, runs = zip(*(inspect(r) for r in group))
             print(case, "on time per trial", [c["timely"] for c in counts],
                   "longest missing per trial", runs, "totals", dict(sum(counts, Counter())))
+            if batch == "admission":
+                print(case, "ordered, first miss, first snapshot restart, closed gaps, missing tail")
+                for row in group:
+                    reads = [min((p[3] for p in pair if p and p[3] is not None), default=None)
+                             for pair in row["stage_path_ns"]]
+                    print(row["trial"], recovery(reads))
