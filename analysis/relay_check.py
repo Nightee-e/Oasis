@@ -53,9 +53,11 @@ def hold(trace):
 
 def inspect(row):
     case, span = row["case"], row["span_ns"]
+    hz = row.get("hz",60)
+    assert hz in (60,90)
     batches = groups(case)
     events = row["events"]
-    assert span >= 2*10**9 and len(events) == 96*len(batches)*2
+    assert span >= 2*10**9 and len(events) == (hz*8//5)*len(batches)*2
     assert len(row["meter"]) == 9
     for amount,gate,lag in row["meter"]:
         assert min(amount,gate,lag) >= 0 and gate+lag <= span+MS
@@ -64,7 +66,7 @@ def inspect(row):
     traces = [[] for _ in range(16)]
     for index,(call,read,ack) in enumerate(events):
         tick,group = divmod(index//2, len(batches))
-        start = tick*10**9//60
+        start = tick*10**9//hz
         slots = batches[group]
         assert start+phase(case,slots[-1])*MS <= call <= span
         assert read is None or call <= read <= span
