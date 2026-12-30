@@ -20,6 +20,7 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 - [Mac 两跳 UDP 回环和更新间隔的数学上界](research/visibility/twin-mac.md) · [Windows 用相同规则复测的结果](analysis/twin-windows.md)
 - [两种放行规则的真实写入间隔与不同刷新率下的发送成本](analysis/release-windows.md) · [Mac 的独立记录](research/visibility/release-mac.md)
 - [保持每秒 40 份快照时，额外等待与双发次数的五档边界](analysis/cadence.md)
+- [显示刷新相位对两端写入的影响](research/visibility/frame-phase.md) · [两种发送频率与故障换路反例](research/visibility/buffered-rates.md)
 - [整区停止转发时，两种保障各需要多大出口](research/visibility/shared-risk.md)
 - [无需百亿行路由表的两条路径计算及分层核验](research/visibility/regional-routes.md)
 - [换岗时的停顿、物理检查点成本与整次操作的验收](analysis/recovery.md)

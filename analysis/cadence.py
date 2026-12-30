@@ -53,4 +53,6 @@ if __name__ == "__main__":
         raise RuntimeError("Run without -O")
     rates = (80, Fraction(160, 3), 48, Fraction(320, 7), 45)
     assert sum(validate(9, 16, 2*i, rate) for i, rate in enumerate(rates)) == 32938
-    validate(5, 8, 4, 50)
+    validate(25_000_000, 40_000_000, 20_000_000, 50)
+    assert 4*44_444_444 + 22_222_223 < 8*25_000_000
+    validate(25_000_000, 43_750_000, 18_750_000, Fraction(320, 7))
