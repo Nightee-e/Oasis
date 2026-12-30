@@ -25,6 +25,7 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 - [最忙节点的请求数降到下界后，其他 99 人能收到多少](analysis/solo-root.md)
 - [100 节点真实共用限速出口时，舞台收件和好友动作怎样互相影响](analysis/stage.md) · [逐段字节下界](research/visibility/diamond-admission.md)
 - [Mac 分跳复核与逐人得失](research/visibility/stage-audit.md) · [限制源端积压和中继跳过过期快照的四组对照](analysis/admission.md)
+- [固定总上行，给源、两台中继还是观众增加额度](analysis/budget.md) · [40 次试验及 6,545 种整数分配的复核程序](analysis/budget_check.py)
 
 ### 公共画面的更新与停顿
 

@@ -97,18 +97,19 @@ def members(r):
                 joint=given & received & five, active_joint=given & received & four)
 
 
-def meter(r):
+def meter(r, rates=(admit["RATE"],)*4):
     # Clamp neither timestamp to a nominal boundary. The first clock precedes
     # the charge sample, the second follows it, so the larger span is conservative.
     samples = r["stage_meter"]
     need(len(samples) == 10 and all(len(s) == 4 for s in samples), "invalid sample grid")
     output = []
-    for series in zip(*samples):
+    need(len(rates) == 4, "need one egress rate per role")
+    for series, rate in zip(zip(*samples), rates):
         need(series[0][1] == series[0][3] == series[0][4] == 0, "counter baseline")
         for j, end in enumerate(series):
             need(end[0] <= end[2], "sample clocks")
             for start in series[:j]:
-                upper = admit["BUCKET"] + (end[2]-start[0])*admit["RATE"]//10**9
+                upper = admit["BUCKET"] + (end[2]-start[0])*rate//10**9
                 need(start[2] <= end[0] and 0 <= end[1]-start[1] <= upper, "byte envelope")
                 need(start[3] <= end[3] and start[4] <= end[4] and
                      end[3]+end[4]-start[3]-start[4] <= end[2]-start[2], "gate clocks")

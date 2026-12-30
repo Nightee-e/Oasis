@@ -41,6 +41,16 @@ class TestAudit(unittest.TestCase):
         r["stage_meter"][-1][0][1] += 100000
         self.assertRaises(ValueError,api["meter"],r)
 
+    def test_extra_rate_applies_only_to_the_assigned_sender(self):
+        rates = [61440, 28672, 28672, 28672]
+        grid = [[[i*10**9, i*rate, i*10**9, 0, 0] for rate in rates] for i in range(10)]
+        r = {"stage_meter": grid}
+        self.assertEqual(len(api["meter"](r, rates)), 4)
+        self.assertRaises(ValueError, api["meter"], r, rates[::-1])
+        self.assertRaises(ValueError, api["meter"], r, rates[:1])
+        grid[1][0][1] += 4097
+        self.assertRaises(ValueError, api["meter"], r, rates)
+
     def test_joint_with_scheduled_absences(self):
         r = copy.deepcopy(rows[0])
         clean = (1<<100)-1
