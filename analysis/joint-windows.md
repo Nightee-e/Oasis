@@ -63,6 +63,18 @@
 
 偏移 60 在混合起步下的交付集合未变。在每份固定 596 B 的对照下，逾期从 13,672 增到 18,872，才将超时总格数从 160 降至 0。原低峰表的同步输入中，偏移 51 仍会连续漏 2 次。单路记录中，仅入口迟到就已注定有一组连续漏 82 次。调整优先级无法消除这一限制。上述证据不支持把任何一档直接定成产品默认，不改变 D 双路逐代发送、物品归属或关键事件的交付语义。
 
+## 固定 596 B 时能否少等，又不损失总量
+
+[Mac 换序条件](https://github.com/Nightee-e/Oasis/issues/2#issuecomment-8235474080) · [固定费对照](equal-summary.csv)
+
+假设全部批次等价计费，所有时格的可用整数位置预先确定、保持不变。最早截止优先可以使按期总数最大。一个最优排法若先用更晚截止的任务，只需把当前已就绪且最早截止的任务换到前面。若它原本有位置，较晚截止的任务可以接手那个位置。若它原本落选，只替换一次也不降低总数。逐位置应用即可。
+
+第一种策略 ties 仅改变同一名义格内的次序。第二种 equal 允许上一代漏发的组最多跨过两个采样格。跨越不同截止前，从当前位置到原队首截止的可用位置数必须严格大于所有比候选更早截止的潜在未完成任务数。连尚未出现的名册内任务也计入上界，每前移一份都重算。
+
+若候选在某个最优续排中本来落选，换到当前并替换一份任务即可。若它本已入选，且原队首不能直接接手它的位置，上述窗口中还必有一个空位或一份截止不早于候选的任务。把原队首放到那个位置，必要时再把该处的任务移到候选原位。因为原位晚于原队首的截止，移动的任务到时已经就绪，且仍能按期完成。这个论证不适用于不等长收费、临时掉线或需要再协商其他端口的情形。
+
+五份来源共 28 个单段输入，两张表和两种换序共 112 行，均与对应的最早截止队列完成相同数量的任务。Windows 双路、645 表下三者各漏 13,672 份。超过 30 ms 的累计时间从 160 格降至 48 格和 0 格。该组没有换掉任何原本能送达的更新。另一个例子是 Windows 第一轮原版、低峰原表，equal 挽回 296 份，也换掉 296 份，37 个组次收到更多，34 个收到更少。总数相等仍需核对受影响的组。
+
 ## 复查
 
 [汇总表](joint-summary.csv)中 source 依次使用 mac、first、second、one、two。fast=1 为快速编解码，plan=2 是原表，3 为 645 表。flat 每批固定 596 B，只算单向。sync 表示同步复制，mixed 为混合起步，shift 合计 48 种错峰。late 为入队前超时，queue_drop 为排队过期，lost 为入口未收。最大间隔和超过 30 ms 未更新的时长以 1/9 ms 格计。30 ms 是比较参数，尚未用头显确认。最差值在所有单组和对应试次中取，汇总之间的最差者不一定是同一组。
@@ -71,7 +83,7 @@
 
 ~~~powershell
 $dir = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()))).FullName
-git archive --format=zip -o "$dir/source.zip" ad69372 analysis research/visibility
+git archive --format=zip -o "$dir/source.zip" aceca92 analysis research/visibility
 Expand-Archive -LiteralPath "$dir/source.zip" -DestinationPath "$dir/source"
 $src = "$dir/source/research/visibility"
 $win = "$dir/source/analysis"
@@ -81,6 +93,8 @@ Compare-Object (Get-Content "$win/joint-summary.csv") (Get-Content "$dir/summary
 python -IB "$win/test_joint_windows.py"
 python -IB analysis/priority_replay.py "$dir/port.exe" "$dir/replay" > "$dir/priority.csv"
 Compare-Object (Get-Content analysis/guard-summary.csv) (Get-Content "$dir/priority.csv") -SyncWindow 0
+python -IB analysis/priority_replay.py "$dir/port.exe" "$dir/replay" --equal > "$dir/equal.csv"
+Compare-Object (Get-Content analysis/equal-summary.csv) (Get-Content "$dir/equal.csv") -SyncWindow 0
 
 # 重新实发 16 段。本机瞬时负载会改变结果。
 rustc --edition=2021 -O "$src/frame_udp.rs" -o "$dir/sender.exe"
