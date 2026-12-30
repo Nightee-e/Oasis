@@ -11,17 +11,18 @@ struct Repair {
     // Two generations of completion bits by nominal tick and rank. A generation
     // finishes by +62, before the group's next generation begins at +100.
     ok: [u32;200],
+    hold: usize,
 }
 
 impl Repair {
     fn new()->Self {
-        Self{urgent:Port::new(Policy::Whole),normal:Port::new(Policy::Whole),ok:[0;200]}
+        Self{urgent:Port::new(Policy::Whole),normal:Port::new(Policy::Whole),ok:[0;200],hold:0}
     }
     fn same_state(&self,prev:&Self)->bool {
-        self.ok==prev.ok && self.urgent.same_state(&prev.urgent) &&
+        self.hold==prev.hold && self.ok==prev.ok && self.urgent.same_state(&prev.urgent) &&
             self.normal.same_state(&prev.normal)
     }
-    fn step(&mut self,grant:u16,incoming:impl Iterator<Item=Arrival>,scratch:&mut [Vec<Arrival>;2],
+    fn step(&mut self,grant:u16,guard:Option<(&[u16],usize)>,incoming:impl Iterator<Item=Arrival>,scratch:&mut [Vec<Arrival>;2],
             mut complete:impl FnMut(u64,u8)) {
         let now=self.urgent.tick();
         assert_eq!(now,self.normal.tick());
@@ -33,6 +34,38 @@ impl Repair {
             let prev=(a.nominal as usize%200+100)%200;
             let normal=(self.ok[prev] & (1<<a.rank))!=0;
             scratch[usize::from(normal)].push(a);
+        }
+        if self.hold!=0 {self.hold-=1}
+        else if let Some((slots,limit))=guard.filter(|_| !scratch[0].is_empty()) {
+            // Simulate only this tick’s known work. Test admission as ordinary
+            // packets, leaving all future arrivals out. No future fees are read.
+            assert_eq!(grant,slots[now as usize%TICKS]*FEE as u16);
+            let mut probe=self.clone();
+            let mut pending=[0u32;63];
+            for a in &scratch[0] {pending[(now-a.nominal) as usize]|=1<<a.rank}
+            let mut count=scratch[0].len();
+            for d in 0..=limit {
+                let grant=slots[(now as usize+d)%TICKS]*FEE as u16;
+                let urgent=probe.urgent.step(grant,[],|_,_,_,_|{});
+                let batch=if d==0 {&scratch[..]} else {&scratch[..0]};
+                probe.normal.step(grant-urgent.sent,batch.iter().flatten().copied(),|t,r,_,_|{
+                    let mask=&mut pending[(now-t) as usize];
+                    if (now-t) as usize+d<=limit && (*mask & (1<<r))!=0 {
+                        *mask &= !(1<<r);
+                        count-=1;
+                    }
+                });
+                if count==0 {break}
+            }
+            if count>0 {
+                // Include older at-risk packets, which could otherwise be overtaken.
+                // Apply priority on this gate and the following 100 gates.
+                self.hold=100;
+                self.normal.promote(&mut self.urgent, |stamp,r|{
+                    self.ok[(stamp as usize%200+100)%200] & (1<<r)==0
+                });
+            }
+            else {let [urgent,normal]=scratch;normal.append(urgent);}
         }
         let mut left=grant;
         for (port,list) in [&mut self.urgent,&mut self.normal].into_iter().zip(scratch) {
@@ -47,7 +80,7 @@ impl Repair {
     }
 }
 
-fn schedule(gates:&Gates,slots:&[u16],fees:&[u16],delays:&mut [u8])->usize {
+fn schedule(gates:&Gates,slots:&[u16],fees:&[u16],delays:&mut [u8],guard:Option<usize>)->usize {
     let mut q=Repair::new();
     let mut scratch=[Vec::new(),Vec::new()];
     for pass in 0..8 {
@@ -60,7 +93,7 @@ fn schedule(gates:&Gates,slots:&[u16],fees:&[u16],delays:&mut [u8])->usize {
                 let bytes=fees[(nominal as usize/100%144)*K+r.group as usize];
                 Some(Arrival{nominal,rank:r.rank,bytes})
             });
-            q.step(slots[t%TICKS]*FEE as u16,incoming,&mut scratch,|stamp,rank|{
+            q.step(slots[t%TICKS]*FEE as u16,guard.map(|v|(slots,v)),incoming,&mut scratch,|stamp,rank|{
                 let g=gates.first[stamp as usize%100]+rank as usize;
                 let j=g*CYCLES+(stamp as usize/100)%CYCLES;
                 assert_eq!(delays[j],0);
@@ -92,7 +125,7 @@ fn stats(t:&Stats)->String {
             t.stale,t.worst_stale,t.peak_age)
 }
 
-pub(super) fn compare(m:&Model,gates:&Gates,plan:usize,side:u8,stride:i32)->String {
+pub(super) fn compare(m:&Model,gates:&Gates,plan:usize,side:u8,stride:i32,guard:Option<usize>)->String {
     let fees=m.charges(side,stride);
     let slots=&m.slots[plan-2];
     let ready=earliest(gates);
@@ -101,7 +134,7 @@ pub(super) fn compare(m:&Model,gates:&Gates,plan:usize,side:u8,stride:i32)->Stri
     let mut base=vec![0;JOBS];
     replay(gates,slots,&fees,Policy::Whole,&mut base);
     let mut repair=vec![0;JOBS];
-    let rounds=schedule(gates,slots,&fees,&mut repair);
+    let rounds=schedule(gates,slots,&fees,&mut repair,guard);
     let a=summarize(&base);
     let b=summarize(&repair);
     for s in [&a,&b] {
@@ -139,7 +172,7 @@ mod tests {
         for t in 0..=201 {
             let batch=if t%100==0 {vec![item(t,0),item(t,1)]} else {vec![]};
             let limit=if t%100==0 || t==101 {596} else {0};
-            p.step(limit,batch.into_iter(),&mut scratch,|nom,rank|log.push((t,nom,rank)));
+            p.step(limit,None,batch.into_iter(),&mut scratch,|nom,rank|log.push((t,nom,rank)));
         }
         assert_eq!(log,[(0,0,0),(100,100,1),(101,100,0),(200,200,0)]);
         assert!(std::mem::size_of::<Repair>()<=8192);
@@ -156,7 +189,7 @@ mod tests {
                 462=>vec![item(400,0),item(400,1)],
                 _=>vec![],
             };
-            p.step(596,batch.into_iter(),&mut scratch,|n,r|log.push((t,n,r)));
+            p.step(596,None,batch.into_iter(),&mut scratch,|n,r|log.push((t,n,r)));
         }
         assert_eq!(log,[(300,300,0),(462,400,1)]);
     }
@@ -172,4 +205,47 @@ mod tests {
         assert_eq!((s.completed,s.longest,s.peak_age,s.max_gap),(8,89,9013,9000));
         assert_eq!(s.stale,8*(9013-270));
     }
+    #[test]
+    fn forecast_uses_inclusive_limit_and_only_current_work() {
+        // Rank zero got its preceding sample. At t=100 both arrive and only
+        // one fits now. Invisible later arrivals cannot affect this decision.
+        for extra in [160,161] {
+            let mut p=Repair::new();
+            let mut scratch=[vec![],vec![]];
+            let mut log=vec![];
+            let mut slots=vec![0;TICKS];
+            for t in [0,100,extra] {slots[t]=1;}
+            for t in 0..=201 {
+                let batch=match t {
+                    0=>vec![item(0,0)],
+                    100=>vec![item(100,0),item(100,1)],
+                    _=>vec![],
+                };
+                p.step(slots[t]*596,Some((&slots,60)),batch.into_iter(),&mut scratch,
+                       |n,r|log.push((t,n,r)));
+                if t==100 {assert_eq!(p.hold,if extra==160 {0} else {100});}
+            }
+            let first=u8::from(extra>160);
+            assert_eq!(log,[(0,0,0),(100,100,first),(extra,100,1-first)]);
+            assert_eq!(p.hold,0);
+        }
+    }
+
+    #[test]
+    fn new_risk_must_not_overtake_older_at_risk_work() {
+        let mut p=Repair::new();
+        let mut scratch=[vec![],vec![]];
+        let mut slots=vec![0;TICKS];
+        slots[1]=1;
+        let mut log=vec![];
+        for t in 0..64 {
+            let batch=if t<=1 {vec![item(t as u64,0)]} else {vec![]};
+            p.step(slots[t]*596,Some((&slots,60)),batch.into_iter(),&mut scratch,
+                   |n,r|log.push((t,n,r)));
+            if t==0 {assert_eq!(p.hold,0);}
+            if t==1 {assert_eq!(p.hold,100);}
+        }
+        assert_eq!(log,[(1,0,0)]);
+    }
+
 }

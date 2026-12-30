@@ -193,9 +193,15 @@ fn run(m:&Model,gates:&Gates,plan:usize,side:u8,stride:i32)->String {
 
 fn main() {
     let mut args:Vec<_>=env::args_os().collect();
-    let fair=args.len()>=3 && args.last().unwrap()=="--fair";
-    if fair {args.pop();}
-    assert!(args.len()==2 || args.len()==3,"joint_port INPUT_DIRECTORY [WORKERS] [--fair]");
+    let guard=if args.len()>=4 && args[args.len()-2]=="--guard" {
+        let target=args.pop().unwrap().to_str().unwrap().parse::<usize>().unwrap();
+        assert!(target<=60,"guard offset must be 0..60");
+        args.pop();
+        Some(target)
+    } else {None};
+    let fair=guard.is_some() || (args.len()>=3 && args.last().unwrap()=="--fair");
+    if fair && guard.is_none() {args.pop();}
+    assert!(args.len()==2 || args.len()==3,"joint_port INPUT_DIRECTORY [WORKERS] [--fair | --guard OFFSET]");
     let root=Path::new(&args[1]);
     let workers=args.get(2).map(|v|v.to_str().unwrap().parse::<usize>().unwrap()).unwrap_or(2);
     assert!((1..=8).contains(&workers));
@@ -235,7 +241,7 @@ fn main() {
                         let i=next.fetch_add(1,Ordering::Relaxed);
                         if i>=cases.len(){break}
                         let (plan,side,stride)=cases[i];
-                        let row=if fair {fair_port::compare(&model,&gates,plan,side,stride)}
+                        let row=if fair {fair_port::compare(&model,&gates,plan,side,stride,guard)}
                             else {run(&model,&gates,plan,side,stride)};
                         rows.push((i,row));
                     }
