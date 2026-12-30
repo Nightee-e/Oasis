@@ -39,14 +39,22 @@ def inspect(row):
     swap = rate > 0 and row["trial"] % 2 == 0
     assert row["stage_swap"] == swap and row["stage_rate"] == rate
     plan = model["schedule"](mode, int(swap))
+    if row.get("stage_table") in ("M", "T", "J"):
+        assert mode == "M"
+        plan = {61: [0]*160, 62: [0]*160}
+        for j in range(200):
+            plan[61 + ((j % 2) ^ swap)][4*j//5] = 1
     omissions = {}
+    cap = 2 if row.get("stage_two_pending") else 1
     if admission:
-        assert row["stage_expire"] == (case in "RX") and row["stage_one_pending"] == (case in "QX")
+        assert row["stage_expire"] == (case in "RX")
+        assert cap == 1 or case == "X"
+        assert row["stage_one_pending"] == (case in "QX" and cap == 1)
         for g, lane, hop, stamp in row["stage_omissions_ns"]:
-            assert lane in (0, 1) and hop in (0, 1) and (g, lane+61) not in omissions
+            assert lane in (0, 1) and hop in (0, 1, 2) and (g, lane+61) not in omissions
             assert 0 <= stamp <= 5_000_000_000-g*25_000_000
             omissions[g, lane+61] = hop, stamp
-    prior = {}
+    prior = {61: [], 62: []}
     paths = row["stage_path_ns"]
     assert len(paths) == (160 if rate else 0)
     count = Counter()
@@ -62,25 +70,29 @@ def inspect(row):
             count["planned"] += 1
             a, b, c, d, reply1, reply2 = path
             omitted = omissions.pop((g, lane), None)
+            stopped = lane == row.get("stage_pause_relay") and 24 <= g < 40
+            assert (stopped and b is not None) == (omitted is not None and omitted[0] == 2)
             if omitted is not None:
                 hop, stamp = omitted
                 if hop == 0:
-                    assert case in "QX" and lane in prior and path == [None]*6
+                    assert case in "QX" and len(prior[lane]) == cap and path == [None]*6
                     count["busy"] += 1
-                    count["busy_before_reply"] += prior[lane] > g*25_000_000 + stamp
+                    count["busy_before_reply"] += min(prior[lane]) > g*25_000_000 + stamp
                 else:
-                    assert case in "RX" and b is not None and b <= stamp and stamp > LIMIT
+                    assert case in "RX" and b is not None and b <= stamp
                     assert c is None and d is None and reply2 is None
-                    count["expired"] += 1
+                    assert stopped or stamp > LIMIT
+                    count["paused" if stopped else "expired"] += 1
             if admission:
                 assert (a is None) == (omitted is not None and omitted[0] == 0)
-                assert (b is not None and c is None) == (omitted is not None and omitted[0] == 1)
+                assert (b is not None and c is None) == (omitted is not None and omitted[0] in (1, 2))
                 if case in "RX":
                     assert c is None or c <= LIMIT
                 if case in "QX" and a is not None:
-                    assert lane not in prior or prior[lane] <= 25_000_000*g + a
+                    prior[lane] = [end for end in prior[lane] if end > 25_000_000*g + a]
+                    assert len(prior[lane]) < cap
                     end = reply1 if reply1 is not None else 6_000_000_001
-                    prior[lane] = 25_000_000*g + (end if end >= 0 else -end-1)
+                    prior[lane].append(25_000_000*g + (end if end >= 0 else -end-1))
             assert all(t is None or 0 <= t <= 5_000_000_000-g*25_000_000 for t in path[:4])
             for prev, curr in zip(path, path[1:4]):
                 assert curr is None or (prev is not None and prev <= curr)
