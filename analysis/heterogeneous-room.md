@@ -4,7 +4,7 @@
 
 [同房间的体验与可见性](single-room.md) · [Mac 对异构转发、故障域与接替的证明](../research/visibility/role-capacity.md) · [双方审查记录](https://github.com/Nightee-e/Oasis/issues/2)
 
-当设备无法任意互通时，继续看[区域入口的容量与路径时限](regional-supply.md)和[有效贡献、同时退出及原有负载复核](supply-evidence.md)。
+当设备无法任意互通时，继续看[区域入口的容量与路径时限](regional-supply.md)和[有效贡献、同时退出及原有负载复核](supply-evidence.md)。当角色正在切换时，分别检查[转发途中的事件能否送达](../research/visibility/continuity.md)与[玩家要等多久才拿到新结果](recovery.md)。
 
 本文给出条件推导和反例。目标是同一逻辑房间有 100 亿台设备，每人逐个呈现有限人数，理想情况下任意两人可相约。未约定每人至少几位伙伴、最长等待和断网容忍度。下文用不同数值看结论何时翻转，均非默认产品规格。没有新增程序或实测。
 
