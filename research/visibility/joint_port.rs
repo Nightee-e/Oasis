@@ -199,9 +199,11 @@ fn main() {
         args.pop();
         Some(target)
     } else {None};
-    let fair=guard.is_some() || (args.len()>=3 && args.last().unwrap()=="--fair");
+    let equal=args.len()>=3 && args.last().unwrap()=="--equal";
+    let tied=equal || (args.len()>=3 && args.last().unwrap()=="--ties");
+    let fair=tied || guard.is_some() || (args.len()>=3 && args.last().unwrap()=="--fair");
     if fair && guard.is_none() {args.pop();}
-    assert!(args.len()==2 || args.len()==3,"joint_port INPUT_DIRECTORY [WORKERS] [--fair | --guard OFFSET]");
+    assert!(args.len()==2 || args.len()==3,"joint_port INPUT_DIRECTORY [WORKERS] [--fair | --guard OFFSET | --ties | --equal]");
     let root=Path::new(&args[1]);
     let workers=args.get(2).map(|v|v.to_str().unwrap().parse::<usize>().unwrap()).unwrap_or(2);
     assert!((1..=8).contains(&workers));
@@ -227,7 +229,8 @@ fn main() {
             }
         }
     }
-    if fair {cases.retain(|&(_,_,stride)|stride<=0);}
+    if tied {cases.retain(|&(_,_,stride)|stride== -5);}
+    else if fair {cases.retain(|&(_,_,stride)|stride<=0);}
     let mut results=Vec::new();
     for (names,data) in conditions {
         let gates=Gates::load(&model,&data);
@@ -241,7 +244,7 @@ fn main() {
                         let i=next.fetch_add(1,Ordering::Relaxed);
                         if i>=cases.len(){break}
                         let (plan,side,stride)=cases[i];
-                        let row=if fair {fair_port::compare(&model,&gates,plan,side,stride,guard)}
+                        let row=if fair {fair_port::compare(&model,&gates,plan,side,stride,guard,tied.then_some(equal))}
                             else {run(&model,&gates,plan,side,stride)};
                         rows.push((i,row));
                     }
