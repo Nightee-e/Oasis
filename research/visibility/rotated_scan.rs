@@ -1,4 +1,4 @@
-//! Replay the two direct schedules in service order, including the second boundary.
+//! Replay two rotated schedules in service order, including the second boundary.
 //! Compare actual delivery identities to Win's selection and all eight summary fields.
 mod shared_calendar;
 use shared_calendar::{Calendar, GROUPS, JOBS, TICKS};
@@ -40,13 +40,20 @@ fn replay(calendar: &Calendar, slots: &[u8], expected: &[u128]) -> [u64; 8] {
 
 fn main() {
     let args = env::args_os().collect::<Vec<_>>();
-    assert_eq!(args.len(), 3, "rotated_scan PAIRED WIN_ROTATED_CSV");
+    assert_eq!(args.len(), 3, "rotated_scan DIRECTORY WIN_SELECTION_CSV");
     let base = Path::new(&args[1]);
     let masks = fs::read_to_string(&args[2]).unwrap();
-    let report = fs::read_to_string(base.join("rotated-age.csv")).unwrap();
+    let (file, variant, columns, start) = if base.join("retime.csv").exists() {
+        ("retime.csv", "stable", [1, 2], 2)
+    } else if base.join("rotated-age.csv").exists() {
+        ("rotated-age.csv", "direct", [1, 3], 2)
+    } else {
+        ("shared-schedule.csv", "rotated", [1, 2], 4)
+    };
+    let report = fs::read_to_string(base.join(file)).unwrap();
     let slots = fs::read(base.join("slots.bin")).unwrap();
     let phases = fs::read(base.join("phases.bin")).unwrap();
-    for (gate, column) in [("original", 1), ("early", 3)] {
+    for (gate, column) in [("original", columns[0]), ("early", columns[1])] {
         let data = fs::read(base.join(format!("{gate}-rotated.bin"))).unwrap();
         let lag = fs::read(base.join(format!("{gate}-rotated-bounds.bin"))).unwrap();
         let calendar = Calendar::new(&data, &phases, &slots, &lag).unwrap();
@@ -57,9 +64,9 @@ fn main() {
             expected.push(u128::from_str_radix(fields[column], 16).unwrap());
         }
         let stats = replay(&calendar, &slots, &expected);
-        let key = format!("{gate},direct,");
+        let key = format!("{gate},{variant},");
         let row = report.lines().find(|x| x.starts_with(&key)).unwrap();
-        let reference: Vec<u64> = row.split(',').skip(2).take(8)
+        let reference: Vec<u64> = row.split(',').skip(start).take(8)
             .map(|x| x.parse().unwrap()).collect();
         assert_eq!(stats.as_slice(), reference);
         println!("{gate} {stats:?}");
