@@ -9,6 +9,8 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 - [双向名额、轮换与物理链路反例](research/visibility/concert.md)
 - [公平分配与持续热点容量](research/visibility/README.md)
 - [联络路径、刷新间隔与故障反例](analysis/windows-notes.md)
+- [100 个 Core 节点共享出口的 39 次实测](analysis/feedback.md)
+- [从公开计数能推断哪些个人体验](research/visibility/feedback.md) · [单出口的发送截止期](research/visibility/deadlines.md)
 
 ## 文件交换
 
