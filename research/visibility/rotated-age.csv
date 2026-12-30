@@ -1,0 +1,5 @@
+input,selection,assigned,miss,worst,run,empty,stale,peak,gap,rejected,kind,first,second,need,available
+original,direct,105955,6545,80,2,0,5361,356,300,355,job,450,3,46,45
+original,path,105955,6545,80,2,0,4621,358,301,357,job,364,45,48,47
+early,direct,104998,7502,79,2,0,11960,359,309,358,interval,335,40,142,140
+early,path,104998,7502,79,2,0,16434,372,314,371,interval,8934,54,481,478
