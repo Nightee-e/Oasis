@@ -99,7 +99,14 @@ def check_roles(row):
             contributions[i].append(r if i in src else 0)
             observations[i].append(m if i in dst else 0)
     assert sum(map(sum, contributions)) == sum(map(sum, observations))
-    print(row["case"], row["trial"], "distinct pairs %", round(distinct_pairs/1188, 3))
+    # A nonzero weight on both sides of a window means this exact ordered pair
+    # was included in the same result. Only enumerate this small 100-node trace.
+    overlap = [sum(a > 0 and b > 0 for a, b in zip(src, dst))
+               for i, src in enumerate(contributions)
+               for j, dst in enumerate(observations) if i != j]
+    assert sum(overlap) == distinct_pairs
+    print(row["case"], row["trial"], "distinct pairs %", round(distinct_pairs/1188, 3),
+          "minimum windows", min(overlap), "uncovered ordered pairs", overlap.count(0))
     for label, scores in (("contribute", contributions), ("receive", observations)):
         for role, nodes in (("relays", scores[:10]), ("leaves", scores[10:])):
             totals = list(map(sum, nodes))
