@@ -11,7 +11,8 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 | 要回答的问题 | 当前证据 | 仍需验证 |
 |---|---|---|
 | 排到的动作能否及时发出去 | [两机各 32 对回环实发](analysis/dispatch-windows.md)，Windows 单路和双路按时解码率为 85.716% 和 99.436%，Mac 为 99.517% 和 99.512% | 同一受限链路逐包计费、跨机传播及头显显示 |
-| 没时间临时协商，怎样避免同一组反复漏发 | [同总量下重新排表](analysis/balanced-windows.md)，提前截单、每组最坏延迟可落在任意代，每秒仍交付 104,998 批，最差组从 37 提高到 79 代，最长连漏从 20 降至 2 代 | 受限链路和头显上的实际停顿，换表期间的连续性 |
+| 没时间临时协商，怎样避免同一组反复漏发 | [同总量下重新排表](analysis/balanced-windows.md)，提前截单、每组最坏延迟可落在任意代，每秒仍交付 104,998 批，最差组从 37 提高到 79 代，最长连漏从 20 降至 2 代 | 受限链路和头显上的实际停顿 |
+| 如何切换预装表 | [逐位置回放](analysis/switch-calendar.md)，同一名册、对齐格时钟下，提前截单的少改位置版允许相对计划早或晚 67 ms 启用 | 跨设备授时、版本分发和迟到恢复 |
 | 同时考虑发送和接收能力，最多能发多少 | [分散到 1,250 个目的区](research/visibility/destination-port.md)，已知四类重复输入并能及时协商时，每方向 45 万批中的最少漏发数为 1,709，提前一格截单后为 1,829 | 各地就绪时间独立变化时，预装配额能保证多少交付 |
 | 多人同时挤在一个出口，好友会停多久 | [双路快编和联合回放](analysis/joint-windows.md)，同步高峰下优先照顾上代漏发的组，回放最长交付间距由 70.44 降至 28.67 ms，部分组收到更少 | 跨设备抖动和玩家能接受的停顿 |
 | 最紧的时间窗还能留多少余量 | [两档都能统一多留 4 个发送位置](analysis/window-margin.md)，90 Hz 合成错峰回放逾期减少，Windows 本地赶上预约的总包数下降 | 让实际就绪与传输开销在同一条时间线上竞争 |
@@ -52,6 +53,7 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 - [两机逐组得失和优先队列](research/visibility/fair-port.md) · [Mac 双向配对证明](research/visibility/destination-port.md) · [Windows 实发与无协商时的接收配额](analysis/dispatch-windows.md)
 - [Mac 出口实发](research/visibility/exit-pairs-mac.md) · [固定匹配的就绪上限与预装表](research/visibility/shared-schedule.md)
 - [六种条件下的逐组保证](research/visibility/group-floor.md) · [双端联合峰值证明](research/visibility/rotated-age.md) · [同时达到最少换批和最低峰值](analysis/balanced-windows.md)
+- [固定入选代号后的最少位置变化](research/visibility/retime.md) · [切换点和允许的启用时间差](analysis/switch-calendar.md)
 
 ### 公共画面的更新与停顿
 

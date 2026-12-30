@@ -1,0 +1,3 @@
+name,common,max_dup,dup_at,max_lost,lost_at,once,exact,strict,wrong_zero,gate,radius,peak,gap,run,reverse_peak,reverse_gap,reverse_run
+original-rotated,104468,10,373,38,94,7764,5574,5392,0,5184,588,261,200,1,261,200,1
+early-rotated,102900,17,376,55,2477,7037,4939,4756,1,5185,589,261,200,1,261,200,1
