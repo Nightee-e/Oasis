@@ -37,7 +37,27 @@ fn floor(bits: &[bool]) -> usize {
     worst
 }
 
-fn measure(m: &Model, jobs: &[Job], frames: &[Frame], packets: &[udp::Packet], lanes: usize) {
+#[derive(Clone, Copy, PartialEq)]
+enum Policy {
+    All,
+    Count,
+    Skip,
+}
+
+impl Policy {
+    fn skip(self, call: u64, due: u64) -> bool {
+        self == Self::Skip && call > due
+    }
+}
+
+fn measure(
+    m: &Model,
+    jobs: &[Job],
+    frames: &[Frame],
+    packets: &[udp::Packet],
+    lanes: usize,
+    policy: Policy,
+) {
     // A write-once capture per generation avoids reusing a payload after wrap.
     let payload: Vec<OnceLock<udp::Packet>> = (0..ALL).map(|_| OnceLock::new()).collect();
     let ready: Vec<_> = (0..ALL).map(|_| AtomicU64::new(0)).collect();
@@ -94,6 +114,7 @@ fn measure(m: &Model, jobs: &[Job], frames: &[Frame], packets: &[udp::Packet], l
         thread::scope(|s| {
             let reader = s.spawn(|| udp::receive(rx, base, packets, &done));
             let mut calls = vec![0; ALL];
+            let mut expired = 0usize;
             assert!(clock() < udp::tick(0));
             for (job, at) in jobs.iter().zip(&release) {
                 if udp::lane(job.id, lanes) != lane {
@@ -114,13 +135,17 @@ fn measure(m: &Model, jobs: &[Job], frames: &[Frame], packets: &[udp::Packet], l
                 let bytes = payload[i].get().unwrap();
                 let call = clock();
                 assert!(call >= stamp);
+                expired += usize::from(call > job.due);
+                if policy.skip(call, job.due) {
+                    continue;
+                }
                 if let Ok(n) = tx.send(bytes) {
                     assert_eq!(n, bytes.len());
                     calls[i] = call;
                 }
             }
             done.store(true, Ordering::Release);
-            (calls, reader.join().unwrap())
+            (calls, reader.join().unwrap(), expired)
         })
     };
 
@@ -161,7 +186,7 @@ fn measure(m: &Model, jobs: &[Job], frames: &[Frame], packets: &[udp::Packet], l
         let i = compact(job.id);
         let arrival = ready[i].load(Ordering::Acquire);
         let at = out.load(Ordering::Acquire);
-        let (calls, seen) = &sinks[udp::lane(job.id, lanes)];
+        let (calls, seen, _) = &sinks[udp::lane(job.id, lanes)];
         let call = calls[i];
         let got = seen[job.id];
         assert_ne!(at, 0);
@@ -187,7 +212,7 @@ fn measure(m: &Model, jobs: &[Job], frames: &[Frame], packets: &[udp::Packet], l
             assert_eq!(got, 0);
             continue;
         }
-        assert!(call >= at);
+        assert!(call >= at && !policy.skip(call, job.due));
         sent += 1;
         tight += usize::from(call < job.start + 2 * WIDTH);
         if got == 0 {
@@ -212,15 +237,18 @@ fn measure(m: &Model, jobs: &[Job], frames: &[Frame], packets: &[udp::Packet], l
         .count();
     assert_eq!(jobs.len(), absent + late_input + missed + passed);
     assert_eq!(sent, lost + late + count);
-    let out_failed = passed - sent;
+    let expired: usize = sinks.iter().map(|v| v.2).sum();
+    let skipped = if policy == Policy::Skip { expired } else { 0 };
+    let out_failed = passed - sent - skipped;
+    if policy != Policy::All {
+        assert!(expired <= skipped + lost + late + out_failed);
+        print!("{expired},{skipped},");
+    }
     println!("{lanes},{},{failed},{missing},{absent},{overdue},{late_input},{missed},{passed},{gate_floor},{out_failed},{tight},{lost},{late},{count},{min},{run},{final_floor},{groups79},{slack500}",jobs.len());
 }
 
-pub(crate) fn run(input: &Path, stable: &Path, reserve: &Path) {
-    let (m, carry) = load(input);
-    let plans = [stable, reserve].map(|dir| [0, 1].map(|p| appointments(dir, p, &m, &carry)));
-    let packets = udp::packets();
-    let frames: Vec<_> = (0..ALL * 8)
+fn frames() -> Vec<Frame> {
+    (0..ALL * 8)
         .map(|i| {
             let round = i / (HZ * K * 8);
             let mut f = frame_udp::sample(i % (HZ * K * 8), HZ);
@@ -228,8 +256,17 @@ pub(crate) fn run(input: &Path, stable: &Path, reserve: &Path) {
             f.micros += round as u64 * 1_000_000;
             f
         })
-        .collect();
-    println!("trial,reserve,prep,lanes,selected,source_failed,source_missing,absent,beyond_bound,late_input,missed_gate,passed,gate_floor,out_failed,tight,lost,late,in_time,min,run,floor,groups79,slack500");
+        .collect()
+}
+
+const FIELDS:&str="lanes,selected,source_failed,source_missing,absent,beyond_bound,late_input,missed_gate,passed,gate_floor,out_failed,tight,lost,late,in_time,min,run,floor,groups79,slack500";
+
+pub(crate) fn run(input: &Path, stable: &Path, reserve: &Path) {
+    let (m, carry) = load(input);
+    let plans = [stable, reserve].map(|dir| [0, 1].map(|p| appointments(dir, p, &m, &carry)));
+    let packets = udp::packets();
+    let frames = frames();
+    println!("trial,reserve,prep,{FIELDS}");
     for trial in 0..4 {
         for a in 0..2 {
             let variant = (a + trial) % 2;
@@ -238,8 +275,38 @@ pub(crate) fn run(input: &Path, stable: &Path, reserve: &Path) {
                 let first = (trial + trial / 2 + variant + prep) % 2;
                 for lanes in [1 + first, 2 - first] {
                     print!("{trial},{variant},{prep},");
-                    measure(&m, &plans[variant][prep], &frames, &packets, lanes);
+                    measure(
+                        &m,
+                        &plans[variant][prep],
+                        &frames,
+                        &packets,
+                        lanes,
+                        Policy::All,
+                    );
                 }
+            }
+        }
+    }
+}
+
+pub(crate) fn expiry(input: &Path, reserve: &Path) {
+    let (m, carry) = load(input);
+    let jobs = appointments(reserve, 1, &m, &carry);
+    let packets = udp::packets();
+    let frames = frames();
+    println!("trial,skip,expired,skipped,{FIELDS}");
+    for trial in 0..8 {
+        let first = trial % 2;
+        for lanes in [1 + first, 2 - first] {
+            let order = (trial / 2 + lanes) % 2;
+            for skip in [order, 1 - order] {
+                print!("{trial},{skip},");
+                let policy = if skip == 1 {
+                    Policy::Skip
+                } else {
+                    Policy::Count
+                };
+                measure(&m, &jobs, &frames, &packets, lanes, policy);
             }
         }
     }
@@ -248,6 +315,15 @@ pub(crate) fn run(input: &Path, stable: &Path, reserve: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expiry_never_cancels_a_timely_packet() {
+        for call in [99, 100, 101] {
+            assert!(!Policy::All.skip(call, 100));
+            assert!(!Policy::Count.skip(call, 100));
+            assert_eq!(Policy::Skip.skip(call, 100), call == 101);
+        }
+    }
 
     #[test]
     fn real_spacing_not_just_slot_order() {
