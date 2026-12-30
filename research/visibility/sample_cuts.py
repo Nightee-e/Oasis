@@ -100,22 +100,39 @@ def bound(*args, **kwargs):
 
 
 
-def dual_batches(reply, delay):
+def dual_batches(reply, delay, fold=False):
     """Integer ticks. Jobs represent a whole matching per packet."""
     _, even = port["batches"]("D",reply,delay,0)
     groups = port["head_groups"]("D",even)
     combined = [g[0] for g in groups.values()] + [j for j in even if j.hop > 7]
-    return [(3*j.release, 3*j.deadline, j.count,j.size) for j in combined]
+    jobs = [(3*j.release,3*j.deadline,j.count,j.size) for j in combined]
+    if fold:
+        if reply != 64:
+            raise ValueError("folding requires same-size replies and feedback")
+        # Three pairs of consecutive upward reports can carry the whole A head
+        # reply of the intervening stage. Keep the intersection of both windows.
+        for t in (125,175,225):
+            jobs.remove((3*(t+delay),3*(t+20),10,64))
+            for u in (t-11,t+14):
+                jobs.remove((3*(u+delay),3*(u+20),10,64))
+                jobs.append((3*(max(t,u)+delay),3*(min(t,u)+20),10,64))
+    return jobs
 
 
-def dual_arcs(reply,delay,scale):
+def dual_arcs(reply,delay,scale,rate=1000,size=BYTES,fold=False):
     """All relative demand cuts for a virtual shared calendar with phase bins."""
+    if (type(rate) is not int or rate <= 0 or type(size) is not int or not 1 <= size <= BYTES
+            or type(scale) is not int or scale < 1):
+        raise ValueError("invalid rate or friend size")
     cycle = PERIOD*scale
     n = 1500*scale
     span = (60-3*delay)*scale
     release = 3*delay*scale
-    work = [(a*scale,d*scale,c,b) for a,d,c,b in dual_batches(reply,delay)]
-    mean = (n*CAP-3*scale*sum(c*b for _,_,c,b in work))//(3*scale*BYTES*30)
+    work = [(a*scale,d*scale,c,b) for a,d,c,b in dual_batches(reply,delay,fold)]
+    capacity = 125*rate
+    mean = (n*capacity-3*scale*sum(c*b for _,_,c,b in work))//(3*scale*size*30)
+    if mean < 0:
+        raise ValueError("fixed traffic exceeds mean capacity")
     arcs = [Arc(i,(i-1)%cycle,0,-int(i==0),-1,-1,0) for i in range(cycle)]
     # Group windows by nominal sample residue at their start. For a fixed width
     # and residue retain just the largest synchronous load.
@@ -123,10 +140,10 @@ def dual_arcs(reply,delay,scale):
         profile = [0]*(n+span+1)
         for start in range((a+release)%cycle,n,cycle):
             due = [0]*len(profile)
-            for t,d,count,size in work:
+            for t,d,count,charge in work:
                 first = d-start + (n if t < start else 0)
                 for i in range(first,len(due),n):
-                    due[i] += count*size
+                    due[i] += count*charge
             running = 0
             for i,v in enumerate(due):
                 running += v
@@ -135,21 +152,24 @@ def dual_arcs(reply,delay,scale):
         for w in range(DEADLINE*scale-release,len(profile)):
             sessions = a+w+release-DEADLINE*scale+1
             shifts,b = divmod(sessions,cycle)
-            cap = (w*CAP-3*scale*(profile[w]+BYTES*(w<span)))//(3*scale*BYTES)
+            cap = (w*capacity-3*scale*(profile[w]+BYTES*(w<span)))//(3*scale*size)
             # If room already fits every phase set at the mean bound skip it.
             if cap < mean*((w+release-DEADLINE*scale+cycle)//cycle):
                 arcs.append(Arc(a,b,cap,shifts,0,w,profile[w]))
     return mean,arcs
 
 
-def phases(reply,delay,scale=1):
+def phases(reply,delay,scale=1,rate=1000,size=BYTES,fold=False):
     cycle = PERIOD*scale
-    k,arcs = dual_arcs(reply,delay,scale)
+    k,arcs = dual_arcs(reply,delay,scale,rate,size,fold)
     while True:
         path = violation(arcs,k,cycle)
         if not path:
             break
-        k = sum(e.cap for e in path)//sum(e.shifts for e in path)
+        steps = sum(e.shifts for e in path)
+        if steps <= 0 or sum(e.cap for e in path) < 0:
+            raise ValueError("no feasible reserved service")
+        k = sum(e.cap for e in path)//steps
     f = [0]*cycle
     for _ in range(cycle):
         for e in arcs:
