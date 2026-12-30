@@ -198,14 +198,14 @@ def check_phases(rows):
               "above 125 ms from call", sum(d > 125000000 for d in delays))
 
 
-def check_split(rows, orders=("ABDC", "BCAD", "CDBA", "DACB")):
+def check_split(rows, orders=("ABDC", "BCAD", "CDBA", "DACB"), layout=None):
     assert [(r["trial"], r["case"]) for r in rows] == [
         (t, case) for t, order in enumerate(orders, 1) for case in order]
     print("trial layout counted received complete minPairWindows uncoveredPairs "
           "minFresh% rootGated% rootRetry% slot10Gated% slot10Retry% "
           "rootCounted rootReceived joint jointNonRoot")
     for r in rows:
-        key = r["case"]
+        key = layout or r["case"]
         split = key in "BDE"
         solo = key == "E"
         local_group = 10 if solo else (None if split else 0)
@@ -234,7 +234,7 @@ def check_split(rows, orders=("ABDC", "BCAD", "CDBA", "DACB")):
         for w, (src, dst) in enumerate(masks):
             planned = {99} if w == 2 else set(range(9, 100, 10)) if w == 3 else set()
             joint = {i for i in joint if dst >> i & 1 and (src >> i & 1 or i in planned)}
-        print(r["trial"], key, sum(v[0] for v in rows_seen), sum(v[3] for v in rows_seen),
+        print(r["trial"], r["case"], sum(v[0] for v in rows_seen), sum(v[3] for v in rows_seen),
               complete, min(pairs), pairs.count(0), min(fresh)/50000,
               *(round(100*waits[i][j]/waits[i][0], 3) for i in (0, 10) for j in (1, 2)),
               sum(a & 1 for a, _ in masks), sum(b & 1 for _, b in masks),
