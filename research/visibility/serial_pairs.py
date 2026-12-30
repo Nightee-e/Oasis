@@ -19,11 +19,31 @@ def check(ok, msg):
         raise ValueError(msg)
 
 
-def read(path):
+def read(path, fields=FIELDS):
     with path.open(encoding="ascii", newline="") as f:
         rows = csv.DictReader(f)
-        check(rows.fieldnames == FIELDS, "header")
+        check(rows.fieldnames == fields, "header")
         return [{k:int(v) for k,v in row.items()} for row in rows]
+
+
+def verify(r,prep):
+    check(min(r.values()) >= 0, "negative")
+    n, passed, timely = r["selected"], r["passed"], r["in_time"]
+    check(n == 4*(104998 if prep else 105955), "selection")
+    missing = r["source_failed"] + r["source_missing"]
+    check(r["absent"] <= missing <= ALL-n+r["absent"], "input")
+    check(r["late_input"] <= r["beyond_bound"] <= n-r["absent"], "release")
+    check(n == r["absent"]+r["late_input"]+r["missed_gate"]+passed, "gate")
+    check(passed == r.get("skipped",0)+r["out_failed"]+r["lost"]+r["late"]+timely, "delivery")
+    check(r["tight"] <= passed-r["out_failed"]-r.get("skipped",0) and r["slack500"] <= timely, "slack")
+    low, run, floor, groups = (r[k] for k in EXTREMES[1:])
+    check(0 <= floor <= r["gate_floor"] <= 79+int(not prep), "floor")
+    check(K*4*r["gate_floor"] <= passed, "gate minimum")
+    check(4*floor <= low <= min(360,270+floor), "windows")
+    check(K*low <= timely <= (K-1)*360+low, "minimum")
+    check(run <= 360-low <= (low+1)*run, "streak")
+    check(groups <= K and (groups == K) == (floor >= 79), "threshold")
+    check(groups*4*79+(K-groups)*low <= timely <= ALL-(K-groups)*12, "groups")
 
 
 def summarize(rows):
@@ -34,23 +54,7 @@ def summarize(rows):
         check(key not in seen and trial in range(4) and reserve in (0,1)
               and prep in (0,1) and lanes in (1,2), "run key")
         seen.add(key)
-        check(min(r.values()) >= 0, "negative")
-        n, passed, timely = r["selected"], r["passed"], r["in_time"]
-        check(n == 4*(104998 if prep else 105955), "selection")
-        missing = r["source_failed"] + r["source_missing"]
-        check(r["absent"] <= missing <= ALL-n+r["absent"], "input")
-        check(r["late_input"] <= r["beyond_bound"] <= n-r["absent"], "release")
-        check(n == r["absent"]+r["late_input"]+r["missed_gate"]+passed, "gate")
-        check(passed == r["out_failed"]+r["lost"]+r["late"]+timely, "delivery")
-        check(r["tight"] <= passed-r["out_failed"] and r["slack500"] <= timely, "slack")
-        low, run, floor, groups = (r[k] for k in EXTREMES[1:])
-        check(0 <= floor <= r["gate_floor"] <= 79+int(not prep), "floor")
-        check(K*4*r["gate_floor"] <= passed, "gate minimum")
-        check(4*floor <= low <= min(360,270+floor), "windows")
-        check(K*low <= timely <= (K-1)*360+low, "minimum")
-        check(run <= 360-low <= (low+1)*run, "streak")
-        check(groups <= K and (groups == K) == (floor >= 79), "threshold")
-        check(groups*4*79+(K-groups)*low <= timely <= ALL-(K-groups)*12, "groups")
+        verify(r,prep)
         grouped[key[1:]].append(r)
     check(len(seen)==32, "incomplete")
     for key, sample in sorted(grouped.items()):
