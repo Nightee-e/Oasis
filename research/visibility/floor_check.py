@@ -13,11 +13,20 @@ K,T,N=1250,9000,112500
 IDLE=2047
 
 
-def improve(plan,phase,slots,lag,floor,limit):
+def improve(plan,phase,slots,lag,floor,limit,windows=None):
     # A local exchange is only a candidate generator. The final plan is
     # checked independently, including the circular boundary.
     result=list(plan)
     prefix=list(accumulate(slots,initial=0))
+    ticks=[t for t,n in enumerate(slots) for _ in range(n)]
+    def positions(i,r):
+        if windows is None:
+            a=prefix[(r+lag[i])%T]+(r+lag[i])//T*N
+            b=prefix[(r+63)%T]+(r+63)//T*N
+        else:
+            a,b=windows[i]
+        for h in range(a,b):
+            yield h%N,ticks[h%N]+h//N*T
     scheduled=bytearray(1 if a else 0 for a in verify(pack(plan),phase,slots,lag))
     counts=[sum(scheduled[g::K]) for g in range(K)]
     changed=0
@@ -38,29 +47,28 @@ def improve(plan,phase,slots,lag,floor,limit):
                 for _ in range(width):
                     i=q.popleft()
                     r=i//K*100+phase[i%K]
-                    for t in range(r+lag[i],r+63):
+                    for h,t in positions(i,r):
                         tick=t%T
-                        for h in range(prefix[tick],prefix[tick+1]):
-                            v=result[h]
-                            if v==IDLE:
-                                raise ValueError("augmenting path despite maximum total")
-                            old=((tick-phase[v])//100%90)*K+v
-                            if old in prev:
-                                continue
-                            prev[old]=(i,h)
-                            q.append(old)
-                            if v==start%K or counts[v]<=floor:
-                                continue
-                            left=right=1
-                            while left<=limit and not scheduled[(old-left*K)%N]:
-                                left+=1
-                            while right<=limit and not scheduled[(old+right*K)%N]:
-                                right+=1
-                            if left+right-1>limit:
-                                continue
-                            key=(left+right,-counts[v],t-r,old)
-                            if best is None or key<best:
-                                best=key
+                        v=result[h]
+                        if v==IDLE:
+                            raise ValueError("augmenting path despite maximum total")
+                        old=((tick-phase[v])//100%90)*K+v
+                        if old in prev:
+                            continue
+                        prev[old]=(i,h)
+                        q.append(old)
+                        if v==start%K or counts[v]<=floor:
+                            continue
+                        left=right=1
+                        while left<=limit and not scheduled[(old-left*K)%N]:
+                            left+=1
+                        while right<=limit and not scheduled[(old+right*K)%N]:
+                            right+=1
+                        if left+right-1>limit:
+                            continue
+                        key=(left+right,-counts[v],t-r,old)
+                        if best is None or key<best:
+                            best=key
             if best:
                 old=best[-1]
                 scheduled[old]=0
