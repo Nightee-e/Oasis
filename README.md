@@ -8,7 +8,13 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 
 **结论取决于要兑现的承诺。** 有限互见允许每人只接收少量个体动作，指定双方仍需同时有名额和及时可达的路径。全场共享事件另算。没人愿意转发时，两人仍可能直连。若整个区域与外界断开，再多空闲算力也送不进新事件。
 
-单一舞台源、百万区、每跳 25 ms、十跳、一次非源停转的算例中，逐代送齐与允许跳过旧快照有两种不同的成本。交替发送的构造将总发送次数减半，却比双份发送的构造多用约 57% 的跨区传输。两种布局所需的合格设备分布不同。现有证据能用来设计对照实验，尚不能据此承诺真实网络容量。
+| 要回答的问题 | 当前证据 | 仍需验证 |
+|---|---|---|
+| 百亿个位置怎样互通 | [给定一个位置可直接算出两条舞台传递路径](research/visibility/regional-routes.md)，不依赖百亿行邻接表 | 合格设备如何入位、离开和接替，哪些路径共享真实出口 |
+| 人人能否参与共同反馈 | [一百个 Core 节点的实验](analysis/split-root.md)中，分开两项汇总工作改善收件，也会影响接手者的好友 | 同一台设备能否同时被计入、收到反馈并看清好友动作 |
+| 玩家会不会看到停顿 | [Windows 与 Mac 各自实发](analysis/buffered-windows.md)，显示相位可以让内存间隔达标的试次仍然越线 | 跨机网络、真实渲染和头显呈现。逐代送齐与允许跳过快照两种模型都保留 |
+
+### 设备分工与好友动作
 
 - [两种方案如何用真机对比，以及首轮分配实验的验收条件](analysis/validation.md)
 - [保持设备和额度不变，调整汇总角色的 16 次 Windows 实测](analysis/placement.md)
@@ -16,13 +22,22 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 - [Mac 两版千人回环的计数差异及跨线程预测](research/visibility/mac-loopback.md)
 - [低额度设备能否分担总汇节点的工作](analysis/split-root.md)
 - [最忙节点的请求数降到下界后，其他 99 人能收到多少](analysis/solo-root.md)
+
+### 公共画面的更新与停顿
+
+在单一舞台源、百万区、每跳 25 ms、十跳的[单台转发者停转算例](research/visibility/continuity.md)中，交替发送的构造将总发送次数减半，却比双份发送的构造多用约 57% 的跨区传输。两种布局所需的合格设备分布不同。若要抵抗整区撤回代转，必须改用下一节的区域模型。两跳收件实验单独验证放行时序，不能用来承诺十跳公网容量。
+
 - [逐代送齐与允许跳过快照的两种单故障保障](research/visibility/continuity.md)
 - [Mac 两跳 UDP 回环和更新间隔的数学上界](research/visibility/twin-mac.md) · [Windows 用相同规则复测的结果](analysis/twin-windows.md)
 - [两种放行规则的真实写入间隔与不同刷新率下的发送成本](analysis/release-windows.md) · [Mac 的独立记录](research/visibility/release-mac.md)
 - [保持每秒 40 份快照时，额外等待与双发次数的五档边界](analysis/cadence.md)
 - [显示刷新相位对两端写入的影响](research/visibility/frame-phase.md) · [两种发送频率与故障换路反例](research/visibility/buffered-rates.md)
 - [每秒 45 和 50 份的实发对照，Windows 与 Mac 能否都在四帧内更新](analysis/buffered-windows.md)
-- [只看已收数据能提前多少，逐路判断与下一代证据的对照](analysis/early-release.md)
+- [只看已收数据能提前多少，逐路判断与下一代证据的对照](analysis/early-release.md) · [Mac 的状态枚举](research/visibility/deadline-preview.md)
+- [同一批收件实测，平均少等约 17 至 22 毫秒后还会不会停顿](analysis/preview-windows.md)
+
+### 区域故障、物理状态与规模边界
+
 - [整区停止转发时，两种保障各需要多大出口](research/visibility/shared-risk.md)
 - [无需百亿行路由表的两条路径计算及分层核验](research/visibility/regional-routes.md)
 - [换岗时的停顿、物理检查点成本与整次操作的验收](analysis/recovery.md)
