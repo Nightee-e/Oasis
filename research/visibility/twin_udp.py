@@ -62,7 +62,7 @@ def source():
         yield struct.pack("!i", i) + rng.randbytes(SIZE - 4)
 
 
-def measure(first, case, mode, consumer=None):
+def measure(first, case, mode, consumer=None, route_fn=routes):
     with ExitStack() as stack:
         def endpoint():
             sock = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
@@ -108,7 +108,7 @@ def measure(first, case, mode, consumer=None):
                 packets[i] = next(payload)
                 generated.append(now() - (start + i * STEP))
                 row = [None, None]
-                for path in routes(i, mode, first):
+                for path in route_fn(i, mode, first):
                     stamp = send(src, packets[i], addresses[path])
                     row[path] = [stamp - (start + i * STEP), None, None, []]
                 hops.append(row)
@@ -155,11 +155,11 @@ def measure(first, case, mode, consumer=None):
                         forward(i, path, data)
         for i in range(next_i, COUNT):
             generated.append(None)
-            hops.append([[None, None, None, []] if p in routes(i, mode, first) else None
+            hops.append([[None, None, None, []] if p in route_fn(i, mode, first) else None
                          for p in (0, 1)])
         return generated, hops
 
-def score(first, case, mode, generated, hops):
+def score(first, case, mode, generated, hops, route_fn=routes):
     """Rebuild the sink's decisions from the raw hop offsets, not the fault plan."""
     require(len(generated) == len(hops) == len(IDS), "incomplete trial")
     times, delivered = [], []
@@ -173,7 +173,7 @@ def score(first, case, mode, generated, hops):
                     "bad generation")
         prev_gen = None if gen is None else i * STEP + gen
         for path, lane in enumerate(row):
-            require((lane is not None) == (path in routes(i, mode, first)), "wrong route")
+            require((lane is not None) == (path in route_fn(i, mode, first)), "wrong route")
             if lane is None:
                 continue
             s, r, f, copies = lane
