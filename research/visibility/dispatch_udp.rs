@@ -42,6 +42,11 @@ fn deadline(t: usize, age: u8) -> u64 {
 }
 
 pub(super) fn receive(rx: UdpSocket, base: Instant, packets: &[Packet], done: &AtomicBool) -> Vec<u64> {
+    receive_into(rx, base, packets, done, |_, _| {})
+}
+
+pub(super) fn receive_into(rx: UdpSocket, base: Instant, packets: &[Packet], done: &AtomicBool,
+                           publish: impl Fn(usize, &Packet)) -> Vec<u64> {
     let mut seen = vec![0; JOBS];
     let mut buf = [0; 1200];
     let mut until = None;
@@ -73,6 +78,7 @@ pub(super) fn receive(rx: UdpSocket, base: Instant, packets: &[Packet], done: &A
                 (1 << 54) + slot * 100_000_000 + cycle as u64 * 1_000_000 / HZ as u64
             );
         }
+        publish(id, buf[..n].try_into().unwrap());
         seen[id] = at;
     }
     seen

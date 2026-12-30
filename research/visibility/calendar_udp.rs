@@ -7,6 +7,8 @@ use std::{sync::atomic::AtomicBool, time::Duration};
 use udp::tick;
 #[path = "shared_calendar.rs"]
 mod shared_calendar;
+#[path = "serial_udp.rs"]
+pub(crate) mod serial_udp;
 
 const WIDTH: u64 = FEE as u64 * BYTE;
 const SECONDS: usize = 4;
@@ -197,7 +199,7 @@ fn quality(bits: &[bool]) -> (usize, usize, usize) {
     (total, min, run)
 }
 
-pub(crate) fn run(input: &Path, stable: &Path) {
+fn load(input: &Path) -> (Model, Vec<u64>) {
     let m = Model::load(input);
     let carry: Vec<u64> = fs::read_to_string(input.join("carry.txt"))
         .unwrap()
@@ -209,6 +211,11 @@ pub(crate) fn run(input: &Path, stable: &Path) {
         .iter()
         .zip(&m.slots[1])
         .all(|(&c, &n)| c + u64::from(n) * FEE as u64 <= 13888));
+    (m, carry)
+}
+
+pub(crate) fn run(input: &Path, stable: &Path) {
+    let (m, carry) = load(input);
     let plans = [0, 1].map(|p| appointments(stable, p, &m, &carry));
     let packets = udp::packets();
     println!("trial,prep,lead,lanes,selected,failed,missing,late,in_time,min,run,call_ready,ret_ready,both,before,priced,priced_min,priced_run,full,plus50");

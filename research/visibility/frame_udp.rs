@@ -1,7 +1,7 @@
 //! Loopback only. One command writes one second of per-packet timings, no wall-clock data.
 #[allow(dead_code)]
 #[path="frame_codec.rs"]
-mod frame_codec;
+pub(crate) mod frame_codec;
 use frame_codec::*;
 use std::io::{BufWriter,Write,ErrorKind};
 use std::fs::File;

@@ -196,6 +196,10 @@ fn run(m:&Model,gates:&Gates,plan:usize,side:u8,stride:i32)->String {
 
 fn main() {
     let mut args:Vec<_>=env::args_os().collect();
+    if args.len()==5 && args[1]=="--serial-udp" {
+        return dispatch_clock::calendar_udp::serial_udp::run(
+            Path::new(&args[2]),Path::new(&args[3]),Path::new(&args[4]));
+    }
     if args.len()==4 && args[1]=="--calendar-udp" {
         return dispatch_clock::calendar_udp::run(Path::new(&args[2]),Path::new(&args[3]));
     }
