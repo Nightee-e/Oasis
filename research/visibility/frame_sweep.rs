@@ -105,6 +105,11 @@ fn sweep(remote: bool,t: Tier) {
         let b = &mut buf[..t.len()];
         pack(&f,a,t,b).unwrap();
         let (tier,w) = unpack(b,a).unwrap();
+        let mut temp = [0u8;54];
+        pack_fast(&f,a,t,&mut temp[..t.len()]).unwrap();
+        assert_eq!(&temp[..t.len()],b);
+        let (tier2,w2) = unpack_fast(b,a).unwrap();
+        assert_eq!((tier2,w2.raw()),(tier,w.raw()));
         assert_eq!((t,f.seq,f.micros),(tier,w.seq,w.micros));
         for j in 0..3 {
             let (p,r) = error(&f.parts[j],&w.parts[j]);
@@ -134,7 +139,40 @@ fn sweep(remote: bool,t: Tier) {
     }
 }
 
+fn bench() {
+    use std::hint::black_box;
+    use std::time::Instant;
+    let mut g = Generator(0x5eed);
+    let inputs: Vec<_> = (0..N).map(|i|g.sample(i as u64,false)).collect();
+    let mut encoded = vec![[0u8;50];N];
+    for ((f,a),out) in inputs.iter().zip(encoded.iter_mut()) {
+        pack(f,*a,Tier::B,out).unwrap();
+        let mut alt = [0;50];
+        pack_fast(f,*a,Tier::B,&mut alt).unwrap();
+        assert_eq!(out,&alt);
+        assert_eq!(unpack(out,*a).unwrap().1.raw(),unpack_fast(out,*a).unwrap().1.raw());
+    }
+    println!("trial,fast,count,pack_ns,unpack_ns");
+    for i in 0..8 {
+        for alt in [i%2,1-i%2] {
+            let encoder = if alt==0 {pack} else {pack_fast};
+            let decoder = if alt==0 {unpack} else {unpack_fast};
+            let start = Instant::now();
+            for ((f,a),out) in inputs.iter().zip(encoded.iter_mut()) {
+                encoder(black_box(f),*a,Tier::B,black_box(out)).unwrap();
+            }
+            let mid = Instant::now();
+            for ((_,a),b) in inputs.iter().zip(&encoded) {
+                black_box(decoder(black_box(b),*a).unwrap());
+            }
+            let end = Instant::now();
+            println!("{i},{alt},{N},{},{}",(mid-start).as_nanos(),(end-mid).as_nanos());
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref()==Some("--bench") {return bench()}
     if std::env::args().nth(1).as_deref()==Some("--vectors") {return vectors()}
     println!("group,tier,part,bytes,n,decimal_max_mm,axis_max_mm,p50_mm,p95_mm,max_mm,p50_deg,p95_deg,max_deg,bound_deg");
     for far in [false,true] {
