@@ -76,11 +76,37 @@ def verify(clock, udp):
               "selected late_call missing late_decode in_time both".split()),
               min(r["min"] for r in rows),max(r["miss_run"] for r in rows),
               max(r["decode_gap_ns"] for r in rows)/1e6)
+    print("UDP totals: lanes selected failed missing late_decode in_time both")
+    for lanes in (1,2):
+        rows = [r for k,r in runs.items() if k[-1]==lanes]
+        print(lanes, *(sum(r[f] for r in rows) for f in
+              "selected failed missing late_decode in_time both".split()))
+    print("paired: field single_more equal double_more")
+    for field in ("in_time","call_fit","return_fit","both"):
+        diff = [r[field]-runs[k[:-1]+(2,)][field] for k,r in runs.items() if k[-1]==1]
+        print(field,sum(x>0 for x in diff),diff.count(0),sum(x<0 for x in diff))
+    return ticks, runs
+
+
+def hosts(win, mac):
+    a,b = win
+    c,d = mac
+    for k,r in a.items():
+        assert all(r[f]==c[k][f] for f in r if f.startswith("ideal_") or f=="busy")
+    for k,r in b.items():
+        assert r["selected"]==d[k]["selected"]
+    print(f"{len(a)} ideal schedules and {len(b)} selection counts agree")
 
 
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Enable assertions")
     capacity()
-    paths = sys.argv[1:] or [HERE/"dispatch-clock.csv", HERE/"dispatch-udp.csv"]
-    verify(*map(Path,paths))
+    if sys.argv[1:]:
+        verify(*map(Path,sys.argv[1:]))
+    else:
+        mac = HERE.parent/"research/visibility"
+        print("Windows")
+        win = verify(HERE/"dispatch-clock.csv", HERE/"dispatch-udp.csv")
+        print("Mac")
+        hosts(win,verify(mac/"exit-clock-mac.csv",mac/"exit-udp-mac.csv"))
