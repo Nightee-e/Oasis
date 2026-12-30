@@ -1,0 +1,7 @@
+name,rejected_peak,kind,start_or_group,length_or_cycle,forced_or_lag,slots_or_limit
+original-aligned,268,interval,2834,1979,23976,23972
+original-rotated,359,interval,155,25,2,0
+original-uniform,371,interval,1976,13,3,0
+early-aligned,269,interval,2834,2045,24684,24683
+early-rotated,367,interval,4670,10,2,0
+early-uniform,371,interval,1977,12,20,0

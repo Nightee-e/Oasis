@@ -1,0 +1,7 @@
+input,bound,max_lag,jobs,assigned,miss,worst,run,empty,stale,peak,gap,width,exchanges
+original,aligned,49,112500,111848,652,89,1,0,0,269,240,2,0
+original,rotated,49,112500,105955,6545,80,2,0,12428,360,312,3,23
+original,uniform,49,112500,90554,21946,60,2,0,252866,372,313,3,218
+early,aligned,50,112500,111811,689,89,1,0,0,270,239,2,0
+early,rotated,50,112500,104998,7502,79,2,0,22346,368,316,3,35
+early,uniform,50,112500,89626,22874,58,2,0,293664,372,312,3,219
