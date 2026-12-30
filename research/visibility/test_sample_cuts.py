@@ -55,6 +55,15 @@ class TestSamples(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"phase counts"):
             replay.replay(6,1,[-1]*50)
 
+    def test_last_ready_sample_is_in_the_same_shifted_cycle(self):
+        row = next(r for r in replay.read() if r["reply"] == 6 and r["delay"] == 1)
+        jobs = replay.workload(**row)
+        self.assertTrue(all(0 <= ready < replay.CYCLE for ready,*_ in jobs))
+        ready,deadline,_,_,kind = jobs[-1]
+        self.assertEqual(kind, "friend")
+        self.assertEqual(ready, replay.CYCLE-replay.MS//6)
+        self.assertEqual(deadline-ready, 7*replay.MS)
+
 
 if __name__ == "__main__":
     unittest.main()

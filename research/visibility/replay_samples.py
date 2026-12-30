@@ -21,7 +21,9 @@ def workload(reply, delay, q):
     rows = []
     def add(at,span,size,count,kind):
         if count:
-            rows.append((at+delay*MS, at+span*MS, size,count,kind))
+            # Origin is the first ready time, not the nominal sampling time.
+            # Shift both timestamps so no future release leaks into the carry queue.
+            rows.append((at, at+(span-delay)*MS, size,count,kind))
     for t in range(0,CYCLE,25*MS):
         # 10 head + 5,550 tail on the heavier lane. 10 + 4,440 on the other.
         # The tail lanes exchange roles in odd groups. Matchings are aligned
@@ -62,6 +64,8 @@ def replay(reply, delay, q):
                 heappush(pending,(deadline,i,count,size,kind))
                 i += 1
             deadline,idx,count,size,kind = heappop(pending)
+            ready = deadline - (rows[idx][1] - rows[idx][0])
+            check(clock >= ready, ("early", lap, idx, kind, clock, ready))
             clock += size*UNIT
             check(clock <= deadline, ("late",lap,idx,kind,clock-deadline))
             slack[kind] = min(slack.get(kind,CYCLE),deadline-clock)
