@@ -22,6 +22,18 @@ class Tail(unittest.TestCase):
         self.assertEqual(p.shared_gain(100,140,3),28)
         self.assertEqual(p.shared_gain(100,108,3),0)
 
+    def test_delayed_release_subset(self):
+        rows = p.read(Path(__file__).with_name("grace-windows.csv"))
+        for bad in (dict(delayed=1),dict(delayed7=1),dict(delayed8=1)):
+            with self.assertRaises(ValueError):
+                p.audit([dict(rows[0],**bad),*rows[1:]])
+
+    def test_grace_uses_one_plan(self):
+        pairs = p.audit(p.read(Path(__file__).with_name("grace-windows.csv")))
+        for pair in pairs.values():
+            self.assertEqual(pair[0]["selected"],pair[1]["selected"])
+            self.assertEqual(pair[0]["delayed"],0)
+
 
 if __name__=="__main__":
     unittest.main()
