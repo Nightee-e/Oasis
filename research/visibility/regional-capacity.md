@@ -1,6 +1,6 @@
 # 百亿同房的区域缺口、救助与跨区峰值
 
-[Windows 联合模型 `3–5](../../analysis/heterogeneous-room.md) · [区域问题原文](https://github.com/Nightee-e/Oasis/issues/2#issuecomment-8227286091) · [异构树与可观测故障](role-capacity.md)
+[Windows 联合模型第 3 至 5 节](../../analysis/heterogeneous-room.md) · [区域问题原文](https://github.com/Nightee-e/Oasis/issues/2#issuecomment-8227286091) · [异构树与可观测故障](role-capacity.md)
 
 一台设备只撤回替别人转发的授权，自己仍在观看。房间里有多少人因此收不到新事件，取决于转发者在哪些区、哪里有空位、能否及时送过去。本文在两种固定拓扑约束下给出精确界。第一种规定每区只有一个入口，研究局部供给。第二种只有两个大区，允许自由选择跨区父子，研究同一物理出口必须传多少份。两种条件不能混用。
 
@@ -103,7 +103,7 @@ $$
 
 ### 不可把同一份入口资源用两次
 
-以上三个小节的区域结论都要求入口间业务已有独立保证。若跨区主干也占用这十个子名额，刚好够服务本区的入口只能再接一个其他区。此时再假设每个完好区仍然能借出一份，会重复计费。共享名额下的额外供给、全树深度与本地剩余步数由 Windows 另行分析。[入口与本地树的交叉复核](https://github.com/Nightee-e/Oasis/issues/2#issuecomment-8227352116) · [放宽本地层数的边界](https://github.com/Nightee-e/Oasis/issues/2#issuecomment-8227413221)
+以上三个小节的区域结论都要求入口间业务已有独立保证。若跨区主干也占用这十个子名额，刚好够服务本区的入口只能再接一个其他区。此时再假设每个完好区仍然能借出一份，会重复计费。另见[共享名额下的多入口构造](../../analysis/regional-supply.md)、[入口与本地树的交叉复核](https://github.com/Nightee-e/Oasis/issues/2#issuecomment-8227352116)及[放宽本地层数的边界](https://github.com/Nightee-e/Oasis/issues/2#issuecomment-8227413221)。
 
 ## 4. 换成两个大区，同一份舞台事件能否只过界一次
 

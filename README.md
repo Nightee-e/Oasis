@@ -7,6 +7,9 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 先读[数学与工程边界](analysis/single-room.md)。以同一场演出为例，区分双向互动、公共舞台、群体反馈与指定找人，列出可复用的研究和工程基线。百亿是目标规模，现有结果包括条件推导、小图验证及本机实验。
 
 - [从两台到百亿台，设备能贡献多少，网络能交付多少](analysis/heterogeneous-room.md)
+- [百万个服务区怎样在十跳内互通，入口容量与跨区带宽的取舍](analysis/regional-supply.md)
+- [能帮忙的设备同时失去资格时会漏掉多少人，如何用已有数据复核](analysis/supply-evidence.md)
+- [区域缺口、跨区救助与共用一条物理出口的峰值](research/visibility/regional-capacity.md)
 - [异构转发的精确容量、整区失效与角色接替](research/visibility/role-capacity.md)
 - [双向名额、轮换与物理链路反例](research/visibility/concert.md)
 - [公平分配与持续热点容量](research/visibility/README.md)
