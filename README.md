@@ -12,6 +12,7 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 |---|---|---|
 | 百亿个位置怎样互通 | [给定一个位置可直接算出两条舞台传递路径](research/visibility/regional-routes.md)，不依赖百亿行邻接表 | 合格设备如何入位、离开和接替，哪些路径共享真实出口 |
 | 人人能否参与共同反馈 | [一百个 Core 节点的实验](analysis/split-root.md)中，分开两项汇总工作改善收件，也会影响接手者的好友 | 同一台设备能否同时被计入、收到反馈并看清好友动作 |
+| 舞台和好友共用一个出口会怎样 | [一名观众的两跳对照](analysis/admission.md)中，限制源端积压并跳过过期转发，50 ms 内送到的快照由 77 增至 325，分母各 640 | 仍有 177 代整代未发，且有一轮全房无人同时通过三项反馈与好友检查 |
 | 玩家会不会看到停顿 | [Windows 与 Mac 各自实发](analysis/buffered-windows.md)，显示相位可以让内存间隔达标的试次仍然越线 | 跨机网络、真实渲染和头显呈现。逐代送齐与允许跳过快照两种模型都保留 |
 
 ### 设备分工与好友动作
@@ -22,6 +23,8 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 - [Mac 两版千人回环的计数差异及跨线程预测](research/visibility/mac-loopback.md)
 - [低额度设备能否分担总汇节点的工作](analysis/split-root.md)
 - [最忙节点的请求数降到下界后，其他 99 人能收到多少](analysis/solo-root.md)
+- [100 节点真实共用限速出口时，舞台收件和好友动作怎样互相影响](analysis/stage.md) · [逐段字节下界](research/visibility/diamond-admission.md)
+- [Mac 分跳复核与逐人得失](research/visibility/stage-audit.md) · [限制源端积压和中继跳过过期快照的四组对照](analysis/admission.md)
 
 ### 公共画面的更新与停顿
 
