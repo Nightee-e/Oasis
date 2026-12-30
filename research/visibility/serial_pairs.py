@@ -26,10 +26,12 @@ def read(path, fields=FIELDS):
         return [{k:int(v) for k,v in row.items()} for row in rows]
 
 
-def verify(r,prep,spread=False):
+def verify(r,prep,spread=False,half=False):
     check(min(r.values()) >= 0, "negative")
     n, passed, timely = r["selected"], r["passed"], r["in_time"]
     expected = (107430,106932) if spread else (105955,104998)
+    if half:
+        expected = (109496,109194)
     check(n == 4*expected[prep], "selection")
     missing = r["source_failed"] + r["source_missing"]
     check(r["absent"] <= missing <= ALL-n+r["absent"], "input")
@@ -38,7 +40,7 @@ def verify(r,prep,spread=False):
     check(passed == r.get("skipped",0)+r["out_failed"]+r["lost"]+r["late"]+timely, "delivery")
     check(r["tight"] <= passed-r["out_failed"]-r.get("skipped",0) and r["slack500"] <= timely, "slack")
     low, run, floor, groups = (r[k] for k in EXTREMES[1:])
-    check(0 <= floor <= r["gate_floor"] <= 79+int(not prep), "floor")
+    check(0 <= floor <= r["gate_floor"] <= (84 if half else 79+int(not prep)), "floor")
     check(K*4*r["gate_floor"] <= passed, "gate minimum")
     quality(timely,low,run,floor,groups)
 

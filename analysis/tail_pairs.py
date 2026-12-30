@@ -21,16 +21,18 @@ def audit(rows):
     check(len(rows)==32,"incomplete")
     if "wide" in rows[0]:
         return {(p[0]["prep"],p[0]["skip"],p[0]["trial"]):p for p in grace["pairs"](rows)}
+    loss = "half" in rows[0]
+    keys = ("trial","half","prep","skip") if loss else fields[:4]
     pairs = {}
     for i,r in enumerate(rows):
         trial = i//8
         prep = (trial+i//4)%2
         skip = (trial//2+i//2)%2
         variant = (trial+trial//2+prep+skip+i)%2
-        check(tuple(r[k] for k in fields[:4])==(trial,variant,prep,skip),"pair order")
+        check(tuple(r[k] for k in keys)==(trial,variant,prep,skip),"pair order")
         check(r["lanes"]==2 and r["skipped"]==skip*r["expired"],"policy")
         check(r["expired"]<=r["passed"]-r["in_time"],"expired")
-        base["verify"](r,prep,variant)
+        base["verify"](r,prep,loss or variant,loss and variant)
         base["quality"](r["seven"],r["min7"],r["run7"],r["floor7"],r["groups7"])
         check(r["seven"]<=r["slack500"] and r["min7"]<=r["min"] and r["run7"]>=r["run"]
               and r["floor7"]<=r["floor"] and r["groups7"]<=r["groups79"],"non-nested")
