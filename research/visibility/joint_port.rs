@@ -1,5 +1,6 @@
 //! Periodic coupling of gate lags with measured period charges. No sockets or private input.
 mod causal_port;
+mod fair_port;
 use causal_port::{Arrival,Policy,Port};
 use std::{env,fs,path::Path,thread};
 use std::sync::atomic::{AtomicUsize,Ordering};
@@ -135,7 +136,7 @@ fn replay(gates:&Gates,slots:&[u16],fees:&[u16],policy:Policy,delays:&mut [u8])-
 #[derive(Debug,Default,PartialEq,Eq)]
 struct Stats {
     completed:usize, worst:usize, longest:usize, empty:usize,
-    stale:usize, worst_stale:usize, max_gap:usize,
+    stale:usize, worst_stale:usize, max_gap:usize, peak_age:usize,
 }
 
 fn summarize(delays:&[u8])->Stats {
@@ -160,6 +161,7 @@ fn summarize(delays:&[u8])->Stats {
             s.longest=s.longest.max(distance-1);
             let current=distance*100+age as usize;
             s.max_gap=s.max_gap.max(current-previous_age);
+            s.peak_age=s.peak_age.max(current);
             // The previous generation becomes stale 270 ticks after sampling.
             overdue+=current.saturating_sub(270);
             previous_age=age as usize;
@@ -190,8 +192,10 @@ fn run(m:&Model,gates:&Gates,plan:usize,side:u8,stride:i32)->String {
 }
 
 fn main() {
-    let args:Vec<_>=env::args_os().collect();
-    assert!(args.len()==2 || args.len()==3,"joint_port INPUT_DIRECTORY [WORKERS]");
+    let mut args:Vec<_>=env::args_os().collect();
+    let fair=args.len()>=3 && args.last().unwrap()=="--fair";
+    if fair {args.pop();}
+    assert!(args.len()==2 || args.len()==3,"joint_port INPUT_DIRECTORY [WORKERS] [--fair]");
     let root=Path::new(&args[1]);
     let workers=args.get(2).map(|v|v.to_str().unwrap().parse::<usize>().unwrap()).unwrap_or(2);
     assert!((1..=8).contains(&workers));
@@ -217,6 +221,7 @@ fn main() {
             }
         }
     }
+    if fair {cases.retain(|&(_,_,stride)|stride<=0);}
     let mut results=Vec::new();
     for (names,data) in conditions {
         let gates=Gates::load(&model,&data);
@@ -230,7 +235,9 @@ fn main() {
                         let i=next.fetch_add(1,Ordering::Relaxed);
                         if i>=cases.len(){break}
                         let (plan,side,stride)=cases[i];
-                        rows.push((i,run(&model,&gates,plan,side,stride)));
+                        let row=if fair {fair_port::compare(&model,&gates,plan,side,stride)}
+                            else {run(&model,&gates,plan,side,stride)};
+                        rows.push((i,row));
                     }
                     rows
                 }));
@@ -243,7 +250,8 @@ fn main() {
         }
     }
     results.sort_unstable();
-    println!("fast,trial,plan,side,stride,charged,fluid_short,whole_short,lost,late,queue_drop,done,worst,streak,empty,stale,worst_stale,max_gap");
+    if fair {println!("{}",fair_port::HEADER);}
+    else {println!("fast,trial,plan,side,stride,charged,fluid_short,whole_short,lost,late,queue_drop,done,worst,streak,empty,stale,worst_stale,max_gap");}
     for (name,_,row) in results {println!("{name},{row}");}
 }
 
