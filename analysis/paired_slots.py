@@ -58,7 +58,7 @@ def limits(data, budget, size, k):
                 yield i, length, cap
 
 
-def solve(period, edges, window, k, peak):
+def solve(period, edges, window, k, peak, margin=0):
     """Integer difference constraints. The final PHASES nodes count releases."""
     cycles = period//PHASES
     graph = [[] for _ in range(period+PHASES)]
@@ -66,7 +66,8 @@ def solve(period, edges, window, k, peak):
         graph[i].append(((i-1)%period, k*cycles if i == 0 else 0))
         graph[period+i%PHASES].append((i, k*(i//PHASES)))
         j = i-window+1
-        graph[i].append((period+j%PHASES, -k*(j//PHASES)))
+        # X(i) >= Y(j) + margin, with X and Y counting strictly earlier ticks.
+        graph[i].append((period+j%PHASES, -k*(j//PHASES)-margin))
     for i in range(PHASES):
         graph[period+i].append((period+(i-1)%PHASES, k if i == 0 else 0))
         graph[period+i].append((period+(i+1)%PHASES, peak-k if i == PHASES-1 else peak))
