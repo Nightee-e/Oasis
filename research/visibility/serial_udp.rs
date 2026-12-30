@@ -60,6 +60,70 @@ enum Mode {
     Base,
     Tail,
     Grace(bool),
+    Loss,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Fate {
+    Unselected,
+    Absent,
+    LateInput,
+    Gate,
+    Skipped,
+    Failed,
+    LateCall,
+    Lost,
+    LateDecode,
+    Timely,
+}
+
+struct Diagnosis {
+    groups: [usize; 5],
+    group: usize,
+    first: usize,
+    bins: [usize; 10],
+}
+
+fn diagnose(rows: &[Fate]) -> Diagnosis {
+    use Fate::*;
+    let mut d = Diagnosis {
+        groups: [0; 5],
+        group: 0,
+        first: 0,
+        bins: [0; 10],
+    };
+    let mut worst = HZ + 1;
+    for (g, row) in rows.chunks_exact(FRAMES).enumerate() {
+        let mut bins = [0usize; 10];
+        let mut pass = [true; 5];
+        for (j, &x) in row.iter().enumerate() {
+            bins[x as usize] += 1;
+            if j + 1 < HZ {
+                continue;
+            }
+            let first = j + 1 - HZ;
+            let n = bins[Timely as usize];
+            if n < worst {
+                worst = n;
+                d.group = g;
+                d.first = first;
+                d.bins = bins;
+            }
+            let sent = n + bins[Lost as usize] + bins[LateDecode as usize];
+            let gate =
+                sent + bins[LateCall as usize] + bins[Skipped as usize] + bins[Failed as usize];
+            let input = gate + bins[Gate as usize];
+            let selected = HZ - bins[Unselected as usize];
+            for (ok, count) in pass.iter_mut().zip([selected, input, gate, sent, n]) {
+                *ok &= count >= 79;
+            }
+            bins[row[first] as usize] -= 1;
+        }
+        for (n, ok) in d.groups.iter_mut().zip(pass) {
+            *n += usize::from(ok)
+        }
+    }
+    d
 }
 
 fn measure(
@@ -71,7 +135,7 @@ fn measure(
     policy: Policy,
     mode: Mode,
 ) {
-    let grace = if mode == Mode::Grace(true) {
+    let grace = if matches!(mode, Mode::Grace(true) | Mode::Loss) {
         TICK
     } else {
         WIDTH
@@ -155,6 +219,7 @@ fn measure(
                 assert!(call >= stamp);
                 expired += usize::from(call > job.due);
                 if policy.skip(call, job.due) {
+                    calls[i] = DROP;
                     continue;
                 }
                 if let Ok(n) = tx.send(bytes) {
@@ -201,6 +266,7 @@ fn measure(
     let mut admitted = vec![false; ALL];
     let mut timely = vec![false; ALL];
     let mut seven = vec![false; ALL];
+    let mut fate = vec![Fate::Unselected; ALL];
     let (mut delayed, mut delayed7, mut delayed8) = (0, 0, 0);
     for (job, out) in jobs.iter().zip(&release) {
         let i = compact(job.id);
@@ -217,11 +283,14 @@ fn measure(
         if at == DROP {
             assert_eq!((call, got), (0, 0));
             if arrival == 0 {
-                absent += 1
+                absent += 1;
+                fate[i] = Fate::Absent;
             } else if arrival > job.start {
-                late_input += 1
+                late_input += 1;
+                fate[i] = Fate::LateInput;
             } else {
-                missed += 1
+                missed += 1;
+                fate[i] = Fate::Gate;
             }
             continue;
         }
@@ -233,12 +302,26 @@ fn measure(
         }
         prior = at;
         admitted[i] = true;
-        if call == 0 {
+        if call == 0 || call == DROP {
             assert_eq!(got, 0);
+            fate[i] = if call == DROP {
+                Fate::Skipped
+            } else {
+                Fate::Failed
+            };
             continue;
         }
         assert!(call >= at && !policy.skip(call, job.due));
         sent += 1;
+        fate[i] = if call > job.due {
+            Fate::LateCall
+        } else if got == 0 {
+            Fate::Lost
+        } else if got > job.due {
+            Fate::LateDecode
+        } else {
+            Fate::Timely
+        };
         tight += usize::from(call < job.start + 2 * WIDTH);
         if got == 0 {
             lost += 1;
@@ -266,6 +349,20 @@ fn measure(
     let expired: usize = sinks.iter().map(|v| v.2).sum();
     let skipped = if policy == Policy::Skip { expired } else { 0 };
     let out_failed = passed - sent - skipped;
+    if mode == Mode::Loss {
+        let d = diagnose(&fate);
+        assert_eq!(d.groups[0], K);
+        assert_eq!(d.groups[4], groups79);
+        assert_eq!(d.bins[Fate::Timely as usize], final_floor);
+        assert_eq!(d.bins.iter().sum::<usize>(), HZ);
+        assert_eq!(
+            fate.iter().filter(|&&v| v == Fate::Skipped).count(),
+            skipped
+        );
+        for v in d.groups.into_iter().chain([d.group, d.first]).chain(d.bins) {
+            print!("{v},")
+        }
+    }
     if let Mode::Grace(wide) = mode {
         assert!(wide || delayed == 0);
         print!("{delayed},{delayed7},{delayed8},");
@@ -359,7 +456,9 @@ pub(crate) fn expiry(input: &Path, reserve: &Path) {
     }
 }
 
-pub(crate) fn tail(input: &Path, reserve: &Path, spread: &Path, grace_pair: bool) {
+pub(crate) fn tail(input: &Path, reserve: &Path, spread: &Path, experiment: &str) {
+    let grace_pair = experiment == "--grace-udp";
+    let loss = experiment == "--loss-udp";
     let (m, carry) = load(input);
     let alt = read_carry(spread);
     for gate in ["original", "early"] {
@@ -369,13 +468,27 @@ pub(crate) fn tail(input: &Path, reserve: &Path, spread: &Path, grace_pair: bool
             fs::read(spread.join(&file)).unwrap()
         );
     }
-    let plans = [
-        [0, 1].map(|p| appointments(reserve, p, &m, &carry)),
-        [0, 1].map(|p| book(spread, p, &m, &alt, true)),
-    ];
+    let plans = if loss {
+        assert_eq!(alt, read_carry(reserve));
+        assert_eq!(
+            fs::read(reserve.join("slots.bin")).unwrap(),
+            fs::read(spread.join("slots.bin")).unwrap()
+        );
+        [
+            [0, 1].map(|p| book(reserve, p, &m, &alt, Layout::Full)),
+            [0, 1].map(|p| book(spread, p, &m, &alt, Layout::Half)),
+        ]
+    } else {
+        [
+            [0, 1].map(|p| appointments(reserve, p, &m, &carry)),
+            [0, 1].map(|p| book(spread, p, &m, &alt, Layout::Full)),
+        ]
+    };
     let packets = udp::packets();
     let frames = frames();
-    let head = if grace_pair {
+    let head = if loss {
+        "half,prep,skip,selected79,input79,gate79,sent79,final79,w_group,w_first,w_unselected,w_absent,w_late_input,w_gate,w_skipped,w_failed,w_late_call,w_lost,w_late_decode,w_timely"
+    } else if grace_pair {
         "wide,prep,skip,delayed,delayed7,delayed8"
     } else {
         "spread,prep,skip"
@@ -394,7 +507,9 @@ pub(crate) fn tail(input: &Path, reserve: &Path, spread: &Path, grace_pair: bool
                 let first = (trial + trial / 2 + prep + skip) % 2;
                 for variant in [first, 1 - first] {
                     print!("{trial},{variant},{prep},{skip},");
-                    let (plan, mode) = if grace_pair {
+                    let (plan, mode) = if loss {
+                        (variant, Mode::Loss)
+                    } else if grace_pair {
                         (1, Mode::Grace(variant == 1))
                     } else {
                         (variant, Mode::Tail)
@@ -409,6 +524,42 @@ pub(crate) fn tail(input: &Path, reserve: &Path, spread: &Path, grace_pair: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loss_stages_and_last_window() {
+        use Fate::*;
+        let mut rows = vec![Timely; 5 * FRAMES];
+        // Each group passes the preceding checkpoints with exactly 79/90.
+        for (i, fate) in [LateInput, Gate, Skipped, LateDecode, Timely]
+            .into_iter()
+            .enumerate()
+        {
+            let end = (i + 1) * FRAMES;
+            rows[end - 12..end - 1].fill(Unselected);
+            rows[end - 1] = fate;
+        }
+        let d = diagnose(&rows);
+        assert_eq!(d.groups, [5, 4, 3, 2, 1]);
+        assert_eq!((d.group, d.first), (0, 270));
+        assert_eq!(d.bins[Unselected as usize], 11);
+        assert_eq!(d.bins[LateInput as usize], 1);
+        assert_eq!(d.bins[Timely as usize], 78);
+        assert_eq!(d.bins.iter().sum::<usize>(), 90);
+    }
+
+    #[test]
+    fn worst_never_straddles_groups() {
+        use Fate::*;
+        let mut rows = vec![Timely; 2 * FRAMES];
+        rows[FRAMES - 6..FRAMES + 6].fill(Absent);
+        let d = diagnose(&rows);
+        assert_eq!(d.groups, [2; 5]);
+        assert_eq!((d.group, d.first), (0, 270));
+        assert_eq!(d.bins[Timely as usize], 84);
+        let all = diagnose(&vec![Timely; FRAMES]);
+        assert_eq!((all.group, all.first), (0, 0));
+        assert_eq!(all.bins[Timely as usize], 90);
+    }
 
     #[test]
     fn release_grace_preserves_payment_and_ready_time() {

@@ -51,7 +51,7 @@ impl Job {
 }
 
 fn appointments(path: &Path, prep: u64, m: &Model, carry: &[u64]) -> Vec<Job> {
-    book(path, prep, m, carry, false)
+    book(path, prep, m, carry, Layout::Fixed)
 }
 
 fn covers_645(slots: &[u8]) -> bool {
@@ -63,7 +63,14 @@ fn covers_645(slots: &[u8]) -> bool {
     })
 }
 
-fn book(path: &Path, prep: u64, m: &Model, carry: &[u64], spread: bool) -> Vec<Job> {
+#[derive(Clone, Copy, PartialEq)]
+enum Layout {
+    Fixed,
+    Full,
+    Half,
+}
+
+fn book(path: &Path, prep: u64, m: &Model, carry: &[u64], layout: Layout) -> Vec<Job> {
     let name = if prep == 0 { "original" } else { "early" };
     let load = |name: &str| fs::read(path.join(name)).unwrap();
     let table = load(&format!("{name}-rotated.bin"));
@@ -76,7 +83,7 @@ fn book(path: &Path, prep: u64, m: &Model, carry: &[u64], spread: bool) -> Vec<J
         .copied()
         .eq(phase.iter().copied().map(u16::from)));
     let cal = shared_calendar::Calendar::new(&table, &phase, &slots, &delay).unwrap();
-    if spread {
+    if layout != Layout::Fixed {
         assert!(covers_645(&slots));
         assert_eq!(carry.len(), TICKS);
         assert!(carry
@@ -117,15 +124,13 @@ fn book(path: &Path, prep: u64, m: &Model, carry: &[u64], spread: bool) -> Vec<J
             jobs.push(j);
         }
     }
-    let expected = if spread {
-        [107430, 106932]
-    } else {
-        [105955, 104998]
+    let (expected, tail) = match layout {
+        Layout::Fixed => ([105955, 104998], 0),
+        Layout::Full => ([107430, 106932], 9 * TICK),
+        Layout::Half => ([109496, 109194], 9 * TICK / 2),
     };
     assert_eq!(jobs.len(), SECONDS * expected[prep as usize]);
-    if spread {
-        assert!(jobs.iter().all(|j| j.start + WIDTH + 9 * TICK <= j.due));
-    }
+    assert!(jobs.iter().all(|j| j.start + WIDTH + tail <= j.due));
     assert!(jobs
         .windows(2)
         .all(|pair| pair[0].start + WIDTH <= pair[1].start));
