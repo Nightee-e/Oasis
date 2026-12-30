@@ -50,6 +50,10 @@ impl Policy {
     }
 }
 
+fn before_seven(at: u64, due: u64) -> bool {
+    at != 0 && at <= due - 9 * TICK
+}
+
 fn measure(
     m: &Model,
     jobs: &[Job],
@@ -57,6 +61,7 @@ fn measure(
     packets: &[udp::Packet],
     lanes: usize,
     policy: Policy,
+    report_seven: bool,
 ) {
     // A write-once capture per generation avoids reusing a payload after wrap.
     let payload: Vec<OnceLock<udp::Packet>> = (0..ALL).map(|_| OnceLock::new()).collect();
@@ -182,6 +187,7 @@ fn measure(
     let (mut prior, mut tight, mut overdue, mut slack500) = (0, 0, 0, 0);
     let mut admitted = vec![false; ALL];
     let mut timely = vec![false; ALL];
+    let mut seven = vec![false; ALL];
     for (job, out) in jobs.iter().zip(&release) {
         let i = compact(job.id);
         let arrival = ready[i].load(Ordering::Acquire);
@@ -225,6 +231,7 @@ fn measure(
             continue;
         }
         timely[i] = true;
+        seven[i] = before_seven(got, job.due);
         slack500 += usize::from(got + 500_000 * NS <= job.due);
     }
     let (passed, _, _) = quality(&admitted);
@@ -240,6 +247,22 @@ fn measure(
     let expired: usize = sinks.iter().map(|v| v.2).sum();
     let skipped = if policy == Policy::Skip { expired } else { 0 };
     let out_failed = passed - sent - skipped;
+    if report_seven {
+        let (n, low, run7) = quality(&seven);
+        let floor7 = floor(&seven);
+        let groups7 = seven
+            .chunks_exact(FRAMES)
+            .filter(|row| floor(row) >= 79)
+            .count();
+        assert!(
+            n <= slack500
+                && low <= min
+                && run7 >= run
+                && floor7 <= final_floor
+                && groups7 <= groups79
+        );
+        print!("{n},{low},{run7},{floor7},{groups7},");
+    }
     if policy != Policy::All {
         assert!(expired <= skipped + lost + late + out_failed);
         print!("{expired},{skipped},");
@@ -282,6 +305,7 @@ pub(crate) fn run(input: &Path, stable: &Path, reserve: &Path) {
                         &packets,
                         lanes,
                         Policy::All,
+                        false,
                     );
                 }
             }
@@ -306,7 +330,52 @@ pub(crate) fn expiry(input: &Path, reserve: &Path) {
                 } else {
                     Policy::Count
                 };
-                measure(&m, &jobs, &frames, &packets, lanes, policy);
+                measure(&m, &jobs, &frames, &packets, lanes, policy, false);
+            }
+        }
+    }
+}
+
+pub(crate) fn tail(input: &Path, reserve: &Path, spread: &Path) {
+    let (m, carry) = load(input);
+    let alt = read_carry(spread);
+    for gate in ["original", "early"] {
+        let file = format!("{gate}-rotated-bounds.bin");
+        assert_eq!(
+            fs::read(reserve.join(&file)).unwrap(),
+            fs::read(spread.join(&file)).unwrap()
+        );
+    }
+    let plans = [
+        [0, 1].map(|p| appointments(reserve, p, &m, &carry)),
+        [0, 1].map(|p| book(spread, p, &m, &alt, true)),
+    ];
+    let packets = udp::packets();
+    let frames = frames();
+    println!("trial,spread,prep,skip,seven,min7,run7,floor7,groups7,expired,skipped,{FIELDS}");
+    for trial in 0..4 {
+        for a in 0..2 {
+            let prep = (trial + a) % 2;
+            for b in 0..2 {
+                let skip = (trial / 2 + b) % 2;
+                let policy = if skip == 1 {
+                    Policy::Skip
+                } else {
+                    Policy::Count
+                };
+                let first = (trial + trial / 2 + prep + skip) % 2;
+                for variant in [first, 1 - first] {
+                    print!("{trial},{variant},{prep},{skip},");
+                    measure(
+                        &m,
+                        &plans[variant][prep],
+                        &frames,
+                        &packets,
+                        2,
+                        policy,
+                        true,
+                    );
+                }
             }
         }
     }
@@ -315,6 +384,16 @@ pub(crate) fn expiry(input: &Path, reserve: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_ms_left_counts_equality_but_not_absence() {
+        let due = 72 * TICK;
+        assert_eq!(9 * TICK, 1_000_000 * NS);
+        assert!(before_seven(63 * TICK, due));
+        assert!(!before_seven(63 * TICK + 1, due));
+        assert!(!before_seven(0, due));
+        assert!(!Policy::Skip.skip(63 * TICK + 1, due));
+    }
 
     #[test]
     fn expiry_never_cancels_a_timely_packet() {

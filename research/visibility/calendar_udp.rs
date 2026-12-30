@@ -5,10 +5,10 @@ use super::{
 };
 use std::{sync::atomic::AtomicBool, time::Duration};
 use udp::tick;
-#[path = "shared_calendar.rs"]
-mod shared_calendar;
 #[path = "serial_udp.rs"]
 pub(crate) mod serial_udp;
+#[path = "shared_calendar.rs"]
+mod shared_calendar;
 
 const WIDTH: u64 = FEE as u64 * BYTE;
 const SECONDS: usize = 4;
@@ -51,6 +51,19 @@ impl Job {
 }
 
 fn appointments(path: &Path, prep: u64, m: &Model, carry: &[u64]) -> Vec<Job> {
+    book(path, prep, m, carry, false)
+}
+
+fn covers_645(slots: &[u8]) -> bool {
+    (0..TICKS).all(|t| {
+        (0..63)
+            .map(|d| usize::from(slots[(t + d) % TICKS]))
+            .sum::<usize>()
+            >= 645
+    })
+}
+
+fn book(path: &Path, prep: u64, m: &Model, carry: &[u64], spread: bool) -> Vec<Job> {
     let name = if prep == 0 { "original" } else { "early" };
     let load = |name: &str| fs::read(path.join(name)).unwrap();
     let table = load(&format!("{name}-rotated.bin"));
@@ -62,11 +75,20 @@ fn appointments(path: &Path, prep: u64, m: &Model, carry: &[u64]) -> Vec<Job> {
         .iter()
         .copied()
         .eq(phase.iter().copied().map(u16::from)));
-    assert!(m.slots[1]
-        .iter()
-        .copied()
-        .eq(slots.iter().copied().map(u16::from)));
     let cal = shared_calendar::Calendar::new(&table, &phase, &slots, &delay).unwrap();
+    if spread {
+        assert!(covers_645(&slots));
+        assert_eq!(carry.len(), TICKS);
+        assert!(carry
+            .iter()
+            .zip(&slots)
+            .all(|(&c, &n)| c <= 319 && c + u64::from(n) * FEE as u64 <= 13888));
+    } else {
+        assert!(m.slots[1]
+            .iter()
+            .copied()
+            .eq(slots.iter().copied().map(u16::from)));
+    }
     let mut jobs = Vec::new();
     let mut used = vec![false; JOBS];
     // Cold start: address by nominal generation. Include the final service
@@ -95,10 +117,15 @@ fn appointments(path: &Path, prep: u64, m: &Model, carry: &[u64]) -> Vec<Job> {
             jobs.push(j);
         }
     }
-    assert_eq!(
-        jobs.len(),
-        SECONDS * if prep == 0 { 105955 } else { 104998 }
-    );
+    let expected = if spread {
+        [107430, 106932]
+    } else {
+        [105955, 104998]
+    };
+    assert_eq!(jobs.len(), SECONDS * expected[prep as usize]);
+    if spread {
+        assert!(jobs.iter().all(|j| j.start + WIDTH + 9 * TICK <= j.due));
+    }
     assert!(jobs
         .windows(2)
         .all(|pair| pair[0].start + WIDTH <= pair[1].start));
@@ -199,13 +226,17 @@ fn quality(bits: &[bool]) -> (usize, usize, usize) {
     (total, min, run)
 }
 
-fn load(input: &Path) -> (Model, Vec<u64>) {
-    let m = Model::load(input);
-    let carry: Vec<u64> = fs::read_to_string(input.join("carry.txt"))
+fn read_carry(input: &Path) -> Vec<u64> {
+    fs::read_to_string(input.join("carry.txt"))
         .unwrap()
         .split_whitespace()
         .map(|x| x.parse().unwrap())
-        .collect();
+        .collect()
+}
+
+fn load(input: &Path) -> (Model, Vec<u64>) {
+    let m = Model::load(input);
+    let carry = read_carry(input);
     assert_eq!(carry.len(), TICKS);
     assert!(carry
         .iter()
@@ -241,6 +272,16 @@ pub(crate) fn run(input: &Path, stable: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spread_checks_the_cyclic_minimum() {
+        let mut slots = vec![11; TICKS];
+        slots[TICKS - 32..].fill(10);
+        slots[..16].fill(10);
+        assert!(covers_645(&slots));
+        slots[16] = 10;
+        assert!(!covers_645(&slots));
+    }
 
     #[test]
     fn gate_or_lead_respects_worst_release() {
