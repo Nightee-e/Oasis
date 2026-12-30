@@ -96,7 +96,7 @@ impl Graph {
         None
     }
     fn extract(mut self,slots:&[u8])->Vec<u16> {
-        let mut groups=vec![Vec::new();T];
+        let mut groups=vec![Vec::new();slots.len()];
         for i in 0..JOBS {
             if let Some(mut v)=self.used_tree_edge(J+i) {
                 while v<TREE+LEAVES {v=self.used_tree_edge(v).unwrap();}
@@ -114,7 +114,11 @@ impl Graph {
     }
 }
 
-struct Inputs {phase: Vec<u8>, slots:Vec<u8>, lag:Vec<u8>}
+struct Inputs {
+    slots:Vec<u8>,
+    // One half-open interval per (generation,group), possibly crossing end.
+    windows:Vec<(usize,usize)>,
+}
 impl Inputs {
     fn load(root:&Path,name:&str)->Self {
         let phase=fs::read(root.join("phases.bin")).unwrap();
@@ -123,7 +127,46 @@ impl Inputs {
         assert!(phase.len()==K && phase.iter().all(|&x|x<100));
         assert!(slots.len()==T && slots.iter().map(|&x|x as usize).sum::<usize>()==JOBS);
         assert!(lag.len()==JOBS && lag.iter().all(|&x|x<=62));
-        Self{phase,slots,lag}
+        let windows=lag.iter().enumerate().map(|(i,&delay)| {
+            let r=i/K*100+usize::from(phase[i%K]);
+            (r+usize::from(delay),r+63)
+        }).collect();
+        Self{slots,windows}
+    }
+    /// Split nonempty ticks at every effective deadline. All positions in a
+    /// piece are equivalent for all jobs. No rounding to a whole tick.
+    fn reserve(self,carry:&[usize],micros:usize)->Self {
+        const B:usize=13888;
+        const PRICE:usize=596;
+        let tail=(micros*B*9+999)/1000;
+        assert_eq!(carry.len(),T);
+        assert!(tail<=9*B);
+        let mut ends=Vec::with_capacity(2*JOBS);
+        let mut prefix=vec![0];
+        for (t,&n) in self.slots.iter().enumerate() {
+            assert!(carry[t]<=B && carry[t]+PRICE*usize::from(n)<=B);
+            for k in 1..=usize::from(n) {
+                ends.push(t*B+carry[t]+k*PRICE);
+            }
+            prefix.push(ends.len());
+        }
+        ends.extend_from_within(..);
+        for x in &mut ends[JOBS..] {*x+=T*B;}
+        let mut cuts=prefix.clone();
+        let raw=self.windows.iter().map(|&(a,b)| {
+            let lo=prefix[a%T]+a/T*JOBS;
+            let hi=ends.partition_point(|&end|end+tail<=b*B).max(lo);
+            cuts.push(hi%JOBS);
+            (lo,hi)
+        }).collect::<Vec<_>>();
+        cuts.sort_unstable();
+        cuts.dedup();
+        let slots=cuts.windows(2).map(|p|u8::try_from(p[1]-p[0]).unwrap()).collect::<Vec<_>>();
+        let size=slots.len();
+        assert!(size<=LEAVES);
+        let bucket=|q:usize| cuts.binary_search(&(q%JOBS)).unwrap()+q/JOBS*size;
+        let windows=raw.into_iter().map(|(a,b)|(bucket(a),bucket(b))).collect();
+        Self{slots,windows}
     }
     fn make(&self,limit:usize,width:usize)->Graph {
         let mut f=Graph::new(BLOCKS+if width==0 {0} else {JOBS/width});
@@ -143,11 +186,10 @@ impl Inputs {
                 if cycle%width==0 {f.edge(G+g,block,1)}
                 f.edge(block,J+i,1);
             }
-            let r=cycle*100+self.phase[g] as usize;
-            let a=r+self.lag[i] as usize;
-            let b=r+63;
-            if a<T {f.span(J+i,a,b.min(T))}
-            if b>T {f.span(J+i,a.max(T)-T,b-T)}
+            let (a,b)=self.windows[i];
+            let n=self.slots.len();
+            if a<n {f.span(J+i,a,b.min(n))}
+            if b>n {f.span(J+i,a.max(n)-n,b-n)}
         }
         f
     }
@@ -160,7 +202,7 @@ fn save(dir:&Path,name:&str,width:usize,f:Graph,slots:&[u8],expected:usize) {
     fs::write(dir.join(format!("{name}-{width}.u16")),raw).unwrap();
 }
 
-fn solve(data:&Inputs,name:&str,out:&Path) {
+fn solve(data:&Inputs,name:&str,out:&Path,per_position:bool) {
     let mut bound=90;
     let mut cert=vec![];
     let maximum=loop {
@@ -172,13 +214,21 @@ fn solve(data:&Inputs,name:&str,out:&Path) {
             save(out,name,0,f,&data.slots,total);
             break total
         }
-        cert=(G..J).chain(TREE+LEAVES..TREE+LEAVES+T)
+        cert=(G..J).chain(TREE+LEAVES..TREE+LEAVES+data.slots.len())
             .map(|i|u8::from(f.dist[i]!=usize::MAX)).collect();
         let count=cert[..K].iter().filter(|&&v|v!=0).count();
         assert!(count>0);
         bound-=(bound*K-got+count-1)/count;
     };
     assert!(bound==90 || !cert.is_empty());
+    if per_position && !cert.is_empty() {
+        let mut expanded=cert[..K].to_vec();
+        for (t,&n) in data.slots.iter().enumerate() {
+            expanded.extend(std::iter::repeat(cert[K+t]).take(n as usize));
+        }
+        assert_eq!(expanded.len(),K+JOBS);
+        cert=expanded;
+    }
     fs::write(out.join(format!("{name}-cut.bin")),cert).unwrap();
     println!("{name},0,{bound},{maximum}");
     // Try an additional lower bound of one successful update in every
@@ -210,14 +260,28 @@ fn solve(data:&Inputs,name:&str,out:&Path) {
 
 fn main() {
     let args=env::args_os().collect::<Vec<_>>();
-    assert_eq!(args.len(),3,"shared_floor PLANS NEW_FOLDER");
+    if args.len()==5 && args[1]=="--tail" {
+        let (root,out)=(Path::new(&args[2]),Path::new(&args[4]));
+        let carry=fs::read_to_string(&args[3]).unwrap().split_whitespace()
+            .map(|n|n.parse::<usize>().unwrap()).collect::<Vec<_>>();
+        fs::create_dir(out).unwrap();
+        println!("name,width,floor,total");
+        for gate in ["early","original"] {
+            for us in [1000,500,100,50] {
+                let data=Inputs::load(root,&format!("{gate}-rotated")).reserve(&carry,us);
+                solve(&data,&format!("{gate}-{us}"),out,true);
+            }
+        }
+        return;
+    }
+    assert_eq!(args.len(),3,"shared_floor PLANS NEW_FOLDER or --tail PLANS CARRY NEW_FOLDER");
     let (root,out)=(Path::new(&args[1]),Path::new(&args[2]));
     fs::create_dir(out).unwrap();
     println!("name,width,floor,total");
     for gate in ["original","early"] {
         for kind in ["aligned","rotated","uniform"] {
             let name=format!("{gate}-{kind}");
-            solve(&Inputs::load(root,&name),&name,out);
+            solve(&Inputs::load(root,&name),&name,out,false);
         }
     }
 }
