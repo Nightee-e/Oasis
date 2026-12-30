@@ -198,17 +198,19 @@ def check_phases(rows):
               "above 125 ms from call", sum(d > 125000000 for d in delays))
 
 
-def check_split(rows):
-    orders = ("ABDC", "BCAD", "CDBA", "DACB")
+def check_split(rows, orders=("ABDC", "BCAD", "CDBA", "DACB")):
     assert [(r["trial"], r["case"]) for r in rows] == [
         (t, case) for t, order in enumerate(orders, 1) for case in order]
     print("trial layout counted received complete minPairWindows uncoveredPairs "
-          "minFresh% rootGated% rootRetry% slot10Gated%")
+          "minFresh% rootGated% rootRetry% slot10Gated% slot10Retry% "
+          "rootCounted rootReceived joint jointNonRoot")
     for r in rows:
         key = r["case"]
-        split = key in "BD"
+        split = key in "BDE"
+        solo = key == "E"
+        local_group = 10 if solo else (None if split else 0)
         assert r["boost_leaves"] == (key in "CD")
-        assert r["root"] == 0 and r["leaders"] == [10 if split else 0] + list(range(1, 10))
+        assert r["root"] == 0 and r["leaders"] == [10 if split else 0, *range(1, 10)] + ([0] if solo else [])
         check_fields(r, (4, 28672, 69632 if key in "CD" else 28672, 40))
         _, _, pairs = check_masks(r)
         waits = r["elapsed_gated_retry_ns"]
@@ -219,19 +221,24 @@ def check_split(rows):
         complete = 0
         for w, (local, remote, late, missing, skipped) in enumerate(r["root_down"]):
             assert min(local, remote, late, missing, skipped) >= 0
-            assert local <= int(not split) and remote + late + missing <= 9 + int(split)
-            assert local + remote + late + missing + skipped == 10
+            assert local <= int(local_group is not None) and remote + late + missing <= 9 + int(split)
+            assert local + remote + late + missing + skipped == len(r["leaders"])
             m, _, _, seen = rows_seen[w]
             dst = int(r["masks"][w][1], 16)
-            groups = {i % 10 for i in range(100) if dst >> i & 1}
-            assert len(groups) <= local + remote
-            if not split and 0 in groups:
-                assert local == 1
+            groups = {10 if solo and i == 0 else i % 10 for i in range(100) if dst >> i & 1}
+            assert len(groups - {local_group}) <= remote and (local_group in groups) <= local
             complete += m == 100 - {2: 1, 3: 10}.get(w, 0) and seen == 100
-        fresh = min(o[1] for o in r["observations_frames_fresh_us_p95_us"])/50000
+        fresh = [o[1] for o in r["observations_frames_fresh_us_p95_us"]]
+        masks = [(int(a, 16), int(b, 16)) for a, b in r["masks"]]
+        joint = {i for i in range(100) if fresh[i] >= 4750000}
+        for w, (src, dst) in enumerate(masks):
+            planned = {99} if w == 2 else set(range(9, 100, 10)) if w == 3 else set()
+            joint = {i for i in joint if dst >> i & 1 and (src >> i & 1 or i in planned)}
         print(r["trial"], key, sum(v[0] for v in rows_seen), sum(v[3] for v in rows_seen),
-              complete, min(pairs), pairs.count(0), fresh,
-              *(round(100*waits[i][j]/waits[i][0], 3) for i, j in ((0, 1), (0, 2), (10, 1))))
+              complete, min(pairs), pairs.count(0), min(fresh)/50000,
+              *(round(100*waits[i][j]/waits[i][0], 3) for i in (0, 10) for j in (1, 2)),
+              sum(a & 1 for a, _ in masks), sum(b & 1 for _, b in masks),
+              len(joint), len(joint - {0}))
 
 
 if __name__ == "__main__":
@@ -252,3 +259,6 @@ if __name__ == "__main__":
     check_phases([json.loads(line) for line in phases.read_text(encoding="utf-8").splitlines()])
     split = source.with_name("split-observations.jsonl")
     check_split([json.loads(line) for line in split.read_text(encoding="utf-8").splitlines()])
+    solo = source.with_name("solo-observations.jsonl")
+    check_split([json.loads(line) for line in solo.read_text(encoding="utf-8").splitlines()],
+                ("BE", "EB", "EB", "BE"))

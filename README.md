@@ -15,6 +15,7 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 - [Mac 对最差有序对、整窗完整度和大规模统计的复核](research/visibility/placement-windows.md)
 - [Mac 两版千人回环的计数差异及跨线程预测](research/visibility/mac-loopback.md)
 - [低额度设备能否分担总汇节点的工作](analysis/split-root.md)
+- [最忙节点的请求数降到下界后，其他 99 人能收到多少](analysis/solo-root.md)
 - [逐代送齐与允许跳过快照的两种单故障保障](research/visibility/continuity.md)
 - [Mac 两跳 UDP 回环和更新间隔的数学上界](research/visibility/twin-mac.md) · [Windows 用相同规则复测的结果](analysis/twin-windows.md)
 - [整区停止转发时，两种保障各需要多大出口](research/visibility/shared-risk.md)
