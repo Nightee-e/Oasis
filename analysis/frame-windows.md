@@ -55,6 +55,18 @@ $$
 
 90 Hz 双路 CPU 增加 74.0%。按推迟表，第二段从单路 76,857 降到双路 31,742，另外三段上升。即使多花处理器时间，也不能承诺持续满足 90 Hz。单路与双路的按时数均有较大波动，尚未在头显、跨机传输或长时温控下验证。不能把一台机器短测达到的每秒组数分配给所有参与者。
 
+## 另一张表上的三个容量反例
+
+Mac 把[每格最多同时采样的组数降到 20](../research/visibility/stream-bursts.md)，按 90 Hz、每组 596 B 预留。这里另取那份表及其四段持续流收费序列，做独立复核。各组总费用固定，只循环改变高峰的起点。以下是同一对区域专用的好友时刻，先按方向分别记账，假设本地入口都准时，允许逐字节拆分。窗口从预留的 1 ms 就绪点起编号。
+
+| 同格采样组号（从 0 数） | 可用窗口，左闭右开 | 63 格里所有可用机会 | 单向容量 |
+|---|---|---|---:|
+| 1061、1062 | [476,539) | 首格 2 次 | 1,192 B |
+| 1061、1062 | [9476,9539) | 首格 2 次 | 1,192 B |
+| 873 到 880 | [14157,14220) | 首格 8 次 | 4,768 B |
+
+步长 67 时第一个窗口的双向需求各 1,454、1,587 B。即使把窗口中所有好友机会都留给这两个组，仍少 262 和 395 B。三个窗口互不相交，因此可以把每窗正缺额相加。对[全部 48 个步长的双向 96 行](../research/visibility/wire-shift.csv)，这个下界逐行等于按字节调度的未服务量。[独立测试](test_wire_windows.py)直接读相位、预约和原始费用，不调用调度算法。七个失败步长在这套固定预约里仅调整队列顺序都无法通过。改动预约本身、借用其他业务的时间或换用真实报文就绪时刻，需要重新验证。
+
 ## 复查与复跑
 
 在仓库根目录运行。无参数的复核只检查公开汇总、重建排程并核对计数范围。旧逐包相对时刻保留本机。使用带参数命令可生成自己的对照数据，实发结果会随机器负荷变化。
@@ -63,6 +75,7 @@ $$
 python -IB analysis/frame_windows.py
 python -IB analysis/frame_lanes.py
 python -B -m unittest discover -s analysis -p 'test_frame*.py'
+python -IB analysis/test_wire_windows.py
 
 $dir = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()))).FullName
 git archive --format=zip -o "$dir/inputs.zip" ce444ab:research/visibility frame_udp.rs frame_codec.rs
