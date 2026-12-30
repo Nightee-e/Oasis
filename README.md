@@ -10,6 +10,7 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 
 | 要回答的问题 | 当前证据 | 仍需验证 |
 |---|---|---|
+| 一台设备能否准备好一万份姿态 | [同程序分机复测与 Windows 分流](analysis/frame-windows.md)，双路 60 Hz 四段共 30 万包都赶上模拟预约，90 Hz 仅 175,349/450,000 | 长时热负荷、实际分散上行、逐批带宽和渲染 |
 | 目的区分散后如何节省转发开销 | [同一条 QUIC 连接的 72 段对照](analysis/stream-meter.md)，限速八邻居时持续子流按时交付 6,144/6,144，逐批请求为 595/6,144 | 持续流在丢包、断线、重连下的等待和恢复 |
 | 伙伴分散时，压缩能否改善实际交付 | [九个 Core 节点双向实发](analysis/relay-codec.md)，四个邻居时压缩使受限组按时数从 1,876 增至 6,144，八个邻居时只从 399 增至 568，分母均为 6,144 | 真实的目的地分布、逐包时限、跨机路径和头显可接受的动作误差 |
 | 百亿个位置怎样互通 | [给定一个位置可直接算出两条舞台传递路径](research/visibility/regional-routes.md)，不依赖百亿行邻接表 | 合格设备如何入位、离开和接替，哪些路径共享真实出口 |
@@ -40,6 +41,7 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 - [一万逻辑位置在 Mac 的入口实发](research/visibility/trunk.md) · [Windows 同版程序与借用空位的限制](analysis/trunk-windows.md)
 - [完整头手的 47、50、54 字节编码](research/visibility/frame-codec.md) · [64 段压缩对照与全员配对费用](analysis/relay-codec.md)
 - [一万份完整姿态的整包预约](research/visibility/smooth-trunk.md) · [双向持续子流和逐周期计费](analysis/stream-meter.md)
+- [采样相位可选时的四个上界](research/visibility/adaptive-trunk.md) · [两机完整姿态复测和双路分流](analysis/frame-windows.md)
 
 ### 公共画面的更新与停顿
 

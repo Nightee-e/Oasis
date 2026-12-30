@@ -1,0 +1,92 @@
+--- a/frame_udp.rs
++++ b/frame_udp.rs
+@@ -75,8 +75,8 @@
+ }
+
+-fn measure(hz: usize,width: usize,output: File) {
+-    let count = GROUPS*hz;
+-    let frames: Vec<_> = (0..hz*N).map(|i|sample(i,hz)).collect();
+-    for f in &frames {f.check().unwrap()}
++fn pair(hz: usize, lane: usize, lanes: usize, frames: &[Frame], base: Instant)
++    -> (Vec<[u64;2]>, Vec<u64>, [u64;3]) {
++    let count = GROUPS*hz/lanes;
++    let width = 50;
+     let mut calls = vec![[0u64;2];count];
+     let mut seen = vec![0u64;count];
+@@ -90,5 +90,4 @@
+     recv.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+     let done = AtomicBool::new(false);
+-    let base = Instant::now()+Duration::from_millis(100);
+     let stamp = ||base.elapsed().as_nanos() as u64;
+     thread::scope(|scope| {
+@@ -108,5 +107,6 @@
+                 let Some((i,decoded)) = read(&buffer[..n],hz,width) else {bad+=1;continue};
+                 let at = stamp();
+-                if seen[i]!=0 {duplicate+=1;continue}
++                assert_eq!(i%lanes,lane);
++                if seen[i/lanes]!=0 {duplicate+=1;continue}
+                 for (j,f) in decoded.iter().enumerate() {
+                     let src = &frames[i*8+j];
+@@ -121,5 +121,5 @@
+                     }
+                 }
+-                seen[i]=at;
++                seen[i/lanes]=at;
+             }
+         });
+@@ -129,4 +129,5 @@
+             let mut prev = None;
+             for (i,pair) in calls.iter_mut().enumerate() {
++                let i = i*lanes+lane;
+                 let target = nominal(i,hz);
+                 if prev!=Some(target) {
+@@ -137,5 +138,5 @@
+                     prev = Some(target);
+                 }
+-                write(w,i,width,&frames);
++                write(w,i,width,frames);
+                 pair[0]=stamp();
+                 match sender.send(w) {
+@@ -149,18 +150,35 @@
+         if let Err(e) = result {std::panic::resume_unwind(e)}
+     });
++    (calls,seen,[failures,bad,duplicate])
++}
++
++fn measure(hz: usize,lanes: usize,output: File) {
++    let frames: Vec<_> = (0..hz*N).map(|i|sample(i,hz)).collect();
++    for f in &frames {f.check().unwrap()}
++    let frames = &frames[..];
++    let base = Instant::now()+Duration::from_millis(100);
++    let traces = thread::scope(|scope| {
++        let tasks: Vec<_> = (0..lanes).map(|lane| {
++            scope.spawn(move || pair(hz,lane,lanes,frames,base))
++        }).collect();
++        tasks.into_iter().map(|t|t.join().unwrap()).collect::<Vec<_>>()
++    });
+     let mut out = BufWriter::new(output);
+-    for ([a,b],c) in calls.into_iter().zip(seen) {
+-        for x in [a,b,c] {out.write_all(&x.to_le_bytes()).unwrap()}
++    for i in 0..GROUPS*hz {
++        let (calls,seen,_) = &traces[i%lanes];
++        let [a,b] = calls[i/lanes];
++        for x in [a,b,seen[i/lanes]] {out.write_all(&x.to_le_bytes()).unwrap()}
+     }
+     out.flush().unwrap();
+-    println!("{hz},{width},{failures},{bad},{duplicate}");
++    let sum = |k:usize|traces.iter().map(|t|t.2[k]).sum::<u64>();
++    println!("{hz},{lanes},{},{},{}",sum(0),sum(1),sum(2));
+ }
+
+ fn main() {
+     let args: Vec<_> = std::env::args_os().collect();
+-    assert_eq!(args.len(),4,"arguments: 60|90 50|102 new_output_file");
++    assert_eq!(args.len(),4,"arguments: 60|90 1|2 new_output_file");
+     let hz = args[1].to_str().unwrap().parse().unwrap();
+-    let width = args[2].to_str().unwrap().parse().unwrap();
+-    assert!(matches!(hz,60|90) && matches!(width,50|102));
+-    measure(hz,width,File::create_new(&args[3]).unwrap())
++    let lanes = args[2].to_str().unwrap().parse().unwrap();
++    assert!(matches!(hz,60|90) && matches!(lanes,1|2));
++    measure(hz,lanes,File::create_new(&args[3]).unwrap())
+ }
