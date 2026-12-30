@@ -1,0 +1,3 @@
+gate,conflicts,base,frozen_extra,flexible_extra,full,mandatory_min,full_min,mandatory_run,full_run,moved,changed,dual,forced,capacity,omit_price,saturated,impossible,pinned_floor_groups
+early,92627,106932,52,838,107770,79,79,2,2,1272,2110,1272,36091,31361,7,29283,4239,8
+original,94032,107430,55,686,108116,80,80,2,2,962,1648,962,30956,26572,7,23782,3993,8
