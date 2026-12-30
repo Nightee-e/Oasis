@@ -26,6 +26,8 @@
 
 ## 先检验高带宽设备承担哪项工作
 
+以下对照设计在[首轮运行前登记](https://github.com/Nightee-e/Oasis/blob/b47fed3927b394dd69900f7bdd66af67e9a5badb/analysis/validation.md)。[16 次本机测试结果与复算入口](placement.md)另列。
+
 沿用[原有 100 节点 QUIC 实验](feedback.md)，检验高额度设备已经存在时，换谁汇总能否减少整组遗漏。参照 [Apache Flink 1.20 的键组与执行者映射](https://github.com/apache/flink/blob/b1fe7b4099497f02b4658df7c3de8e45b62b7e21/flink-runtime/src/main/java/org/apache/flink/runtime/state/KeyGroupRangeAssignment.java#L50-L64)，先保持逻辑组，再单独指定执行者。这里用原实验的编号余数分组，无需引入 Flink 依赖。
 
 100 人中 50 至 59 号各 68 KiB/s，其他人各 28 KiB/s。每人环上左右各两名好友，40 ms 一次。每次独立启动，12 个窗口，四个阶段各 125 ms。第 2 窗扣 99 号，第 3 窗扣逻辑组 9 的上报，第 4 窗注入重复和重放。高额度设备、组成员、物理编号、好友和故障针对的对象都保持不变。

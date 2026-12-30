@@ -74,7 +74,7 @@ def summarize(records):
     assert len(records) == 3 * len(CASES)
 
 
-def check_roles(row):
+def checked_pairs(row):
     check(row)
     assert row["case"] in ("b", "j", "k")
     assert row["boost_leaves"] == (row["case"] == "k")
@@ -105,6 +105,12 @@ def check_roles(row):
                for i, src in enumerate(contributions)
                for j, dst in enumerate(observations) if i != j]
     assert sum(overlap) == distinct_pairs
+    return contributions, observations, overlap
+
+
+def check_roles(row):
+    contributions, observations, overlap = checked_pairs(row)
+    distinct_pairs = sum(overlap)
     print(row["case"], row["trial"], "distinct pairs %", round(distinct_pairs/1188, 3),
           "minimum windows", min(overlap), "uncovered ordered pairs", overlap.count(0))
     for label, scores in (("contribute", contributions), ("receive", observations)):
@@ -113,6 +119,45 @@ def check_roles(row):
             longest = max((len(list(g)) for t in nodes for val, g in groupby(t) if val == 0), default=0)
             print(label, role, "minimum %", round(min(totals)/12, 3),
                   "never", totals.count(0), "longest zero run", longest)
+
+
+def compare_layouts(rows):
+    orders = ["00 10 11 01", "10 01 00 11", "01 11 10 00", "11 00 01 10"]
+    assert [(r["trial"], r["layout"]) for r in rows] == [
+        (t, key) for t, order in enumerate(orders, 1) for key in order.split()]
+    print("round layout counted received minPairWindows uncoveredPairs "
+          "minFresh% meanFresh% accepted egressBytes")
+    for t in range(1, 5):
+        results, freshness = {}, {}
+        for row in rows[4*t-4:4*t]:
+            key = row["layout"]
+            root, others = map(int, key)
+            assert row["case"] == "k" and row["leaders"] == [
+                g + 50*(root if g == 0 else others) for g in range(10)]
+            _, _, pairs = checked_pairs(row)
+            windows = row["windows_m_c_truth_seen"]
+            fresh = [o[1] for o in row["observations_frames_fresh_us_p95_us"]]
+            freshness[key] = fresh
+            results[key] = (sum(w[0] for w in windows), sum(w[3] for w in windows),
+                            min(pairs), pairs.count(0), min(fresh)/50000, sum(fresh)/5000000,
+                            row["accepted"], sum(row["egress_bytes"]))
+            print(t, key, *results[key])
+            for side, name in enumerate(("counted", "received")):
+                sets = [int(mask[side], 16) for mask in row["masks"]]
+                groups = [sum(1 << i for i in range(g, 100, 10)) for g in range(10)]
+                present = [[bool(mask & bits) for bits in sets] for mask in groups]
+                longest = max((len(list(run)) for seq in present
+                               for ok, run in groupby(seq) if not ok), default=0)
+                print(name, "nonempty windows by group", *map(sum, present), "max gap", longest)
+        for a, b in (("00", "10"), ("01", "11"), ("00", "01"), ("10", "11"), ("00", "11")):
+            diff = [new-old for old, new in zip(freshness[a], freshness[b])]
+            worst = min(freshness[a])
+            print(a, b, "fresher/same/older", sum(x > 0 for x in diff), diff.count(0),
+                  sum(x < 0 for x in diff), "min change (pp)", min(diff)/50000,
+                  "previous worst now (min %)",
+                  min(y for x, y in zip(freshness[a], freshness[b]) if x == worst)/50000)
+        print("interaction", *(round(d-b-c+a, 6) for a, b, c, d in
+                                zip(*(results[k] for k in ("00", "10", "01", "11")))))
 
 
 if __name__ == "__main__":
@@ -127,3 +172,5 @@ if __name__ == "__main__":
         check_roles(row)
     for case in "bjk":
         totals([r for r in trials if r["case"] == case])
+    layouts = source.with_name("placement-observations.jsonl")
+    compare_layouts([json.loads(line) for line in layouts.read_text(encoding="utf-8").splitlines()])
