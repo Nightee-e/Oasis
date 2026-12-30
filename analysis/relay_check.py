@@ -127,6 +127,30 @@ def report(rows,limit,shift=False,capacity=False):
               "hub gate+lag ms", gate)
 
 
+def codec_order():
+    return [(trial,(1,8,9,7)[(trial+i)%4],width)
+            for trial in range(4) for i in (0,1,3,2)
+            for width in ((50,102) if trial%2 else (102,50))]
+
+
+def report_codec(rows,limit):
+    assert [(r["trial"],r["case"],r["width"]) for r in rows] == codec_order()
+    assert all(r["limit"]==limit for r in rows)
+    for case in (1,8,9,7):
+        for width in (102,50):
+            runs = [r for r in rows if (r["case"],r["width"])==(case,width)]
+            results = [inspect(r)[0] for r in runs]
+            total = sum(results,Counter())
+            rejects = sum(sum(pair) for r in runs for pair in r["rejected"])
+            assert total["offered"] == 6144 and total["ack"] == total["received"]
+            print(limit,case,width,"received",total["received"],"rejected",rejects,
+                  "timely",total["timely"],[r["timely"] for r in results],
+                  "worst",min(total[i] for i in range(16)),
+                  "B/received",round(total["charged"]/total["received"],3),
+                  "hold ms",round(max(r["hold",i] for r in results for i in range(16))/MS,3),
+                  "fresh %",round(100*total["covered"]/(1500*MS*16*4),4))
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Run without -O")
@@ -134,6 +158,8 @@ if __name__ == "__main__":
         for prefix in ("","shift-"):
             data = (HERE/("relay-"+prefix+name+".jsonl")).read_text(encoding="utf8")
             report([json.loads(line) for line in data.splitlines()],limit,bool(prefix))
+        data = (HERE/("relay-codec-"+name+".jsonl")).read_text(encoding="utf8")
+        report_codec(list(map(json.loads,data.splitlines())),limit)
     rows = list(map(json.loads,(HERE/"relay-capacity.jsonl").read_text().splitlines()))
     limits = (192000,320000,128000,256000)
     assert [r["limit"] for r in rows] == [v for v in limits for _ in range(4)]

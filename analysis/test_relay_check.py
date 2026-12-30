@@ -1,5 +1,6 @@
 """Checks for the per-slot relay measurements, including late and absent samples."""
 from pathlib import Path
+import json
 import runpy
 import unittest
 
@@ -17,6 +18,39 @@ def example():
 
 
 class TestRelayCheck(unittest.TestCase):
+    def test_constant_eight_slot_proxy(self):
+        root = Path(__file__).resolve().parent
+        costs = []
+        for name in ("fast","limited"):
+            rows = map(json.loads,(root/("relay-codec-"+name+".jsonl")).read_text().splitlines())
+            for r in rows:
+                if (r["case"],r["width"]) == (1,50):
+                    self.assertEqual(m["inspect"](r)[0]["timely"],1536)
+                    hub,*peers = r["meter"]
+                    costs.extend([hub[0],sum(p[0] for p in peers)])
+        self.assertEqual(len(costs),16)
+        size = (max(costs)+95)//96  # ceiling of the largest directional trial mean
+        self.assertEqual(size,811)
+        p = runpy.run_path(str(root/"paired_slots.py"))
+        b = runpy.run_path(str(root.parent/"research"/"visibility"/"bundle_bounds.py"))
+        for ack,k,d,top,cert60,cert90 in ((64,1380,149,157,895,595),(6,1680,492,498,1087,725)):
+            free = 125000000-10010*(160+ack)*25-11120*128
+            p["verify"](p["generate"](ack,1,60,20833,size,k))
+            self.assertEqual(b["groups"](10000,d,8),k)
+            self.assertEqual(b["threshold"](10000,8,k),d)
+            self.assertEqual(b["threshold"](10000,8,free//(60*size)),top)
+            self.assertGreater(b["groups"](10000,top+1,8)*60*size,free)
+            self.assertGreater(1250*90*size,free)
+            for hz,budget,charge in ((60,20833,cert60),(90,13888,cert90)):
+                p["verify"](p["generate"](ack,1,hz,budget,charge,1250))
+
+    def test_format_pairs_are_crossed(self):
+        order = m["codec_order"]()
+        for case in (1,8,9,7):
+            widths = [w for _,k,w in order if k==case]
+            self.assertEqual(widths, [102,50,50,102]*2)
+        self.assertEqual(len(order),32)
+
     def test_original_span_and_late_older_samples(self):
         ms = m["MS"]
         self.assertEqual(m["hold"]([]),1600*ms)

@@ -10,6 +10,7 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 
 | 要回答的问题 | 当前证据 | 仍需验证 |
 |---|---|---|
+| 伙伴分散时，压缩能否改善实际交付 | [九个 Core 节点双向实发](analysis/relay-codec.md)，四个邻居时压缩使受限组按时数从 1,876 增至 6,144，八个邻居时只从 399 增至 568，分母均为 6,144 | 真实的目的地分布、逐包时限、跨机路径和头显可接受的动作误差 |
 | 百亿个位置怎样互通 | [给定一个位置可直接算出两条舞台传递路径](research/visibility/regional-routes.md)，不依赖百亿行邻接表 | 合格设备如何入位、离开和接替，哪些路径共享真实出口 |
 | 人人能否参与共同反馈 | [一百个 Core 节点的实验](analysis/split-root.md)中，分开两项汇总工作改善收件，也会影响接手者的好友 | 同一台设备能否同时被计入、收到反馈并看清好友动作 |
 | 舞台和好友共用一个出口会怎样 | [一名观众的两跳对照](analysis/admission.md)中，限制源端积压并跳过过期转发，50 ms 内送到的快照由 77 增至 325，分母各 640 | 仍有 177 代整代未发，且有一轮全房无人同时通过三项反馈与好友检查 |
@@ -34,6 +35,9 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 - [共享出口的截止限制](research/visibility/shared-egress.md) · [任意时刻触发时让两端同时有空](research/visibility/port-calendar.md) · [固定采样的双发容量](research/visibility/sample-cuts.md)
 - [全员跨区配对的两套方案](analysis/paired-slots.md) · [逐代双发 60 Hz](research/visibility/full-pairs.md) · [逐代双发 90 Hz](research/visibility/ninety.md)
 - [Windows 双向 Core 动作的真实计费与等待](analysis/pose-meter.md) · [Mac 发包等待实验](research/visibility/wake-mac.md)
+- [按目的区合包与错开采样的 112 段 Core 实测](analysis/relay-meter.md) · [等宽预约的类别边界](research/visibility/bundles.md)
+- [一万逻辑位置在 Mac 的入口实发](research/visibility/trunk.md) · [Windows 同版程序与借用空位的限制](analysis/trunk-windows.md)
+- [完整头手的 47、50、54 字节编码](research/visibility/frame-codec.md) · [64 段压缩对照与全员配对费用](analysis/relay-codec.md)
 
 ### 公共画面的更新与停顿
 
