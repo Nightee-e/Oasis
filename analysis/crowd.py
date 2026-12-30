@@ -1,7 +1,7 @@
 """Single-room bounds. Python 3.9+, standard library, no real network traffic."""
 from fractions import Fraction
 from itertools import combinations, product
-from math import ceil, comb, dist, pi, sqrt
+from math import ceil, comb, dist, expm1, log, pi, sqrt
 
 
 def mutual_expectation(n, k):
@@ -69,6 +69,8 @@ if __name__ == "__main__":
     print("tree links, messages/window, 64 B twice/s in Tb/s:", links, 2*links,
           2*links * 64 * 8 * 2 / 10**12)
     print("max leaf+relay load in bit/s per direction:", (10+1+1)*64*8*2)
+    print("expected late at 1 ppm, maximum iid p for 99% all on time:",
+          n/10**6, -expm1(log(.99)/n))
     stream = 100*8*30
     assert n*k*stream == 1_920_000_000_000_000
     print("one receiver at K=8 and K=N-1 in bit/s:", k*stream, (n-1)*stream)
