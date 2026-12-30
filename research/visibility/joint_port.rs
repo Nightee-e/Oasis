@@ -1,6 +1,9 @@
-//! Periodic coupling of gate lags with measured period charges. No sockets or private input.
+//! Periodic coupling of gate lags with measured period charges. Only --udp opens loopback sockets.
 mod causal_port;
+mod dispatch_clock;
 mod fair_port;
+#[allow(dead_code)]
+mod frame_udp;
 use causal_port::{Arrival,Policy,Port};
 use std::{env,fs,path::Path,thread};
 use std::sync::atomic::{AtomicUsize,Ordering};
@@ -193,6 +196,9 @@ fn run(m:&Model,gates:&Gates,plan:usize,side:u8,stride:i32)->String {
 
 fn main() {
     let mut args:Vec<_>=env::args_os().collect();
+    if args.len()==3 && (args[1]=="--clock" || args[1]=="--udp") {
+        return dispatch_clock::run(Path::new(&args[2]),args[1]=="--udp");
+    }
     let guard=if args.len()>=4 && args[args.len()-2]=="--guard" {
         let target=args.pop().unwrap().to_str().unwrap().parse::<usize>().unwrap();
         assert!(target<=60,"guard offset must be 0..60");

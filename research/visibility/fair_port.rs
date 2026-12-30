@@ -5,7 +5,7 @@ use super::{Arrival,CYCLES,FEE,Gates,JOBS,K,Model,Policy,Port,S,Stats,TICKS,repl
 pub const HEADER:&str="fast,trial,plan,side,stride,lost,late,ready,ready_min,ready_run,ready_empty,ready_stale,ready_tail,ready_peak,base,base_min,base_run,base_empty,base_stale,base_tail,base_peak,base_gap,repair,repair_min,repair_run,repair_empty,repair_stale,repair_tail,repair_peak,repair_gap,gained,lost_after,more,less,rounds";
 
 #[derive(Clone)]
-struct Repair {
+pub(super) struct Repair {
     urgent: Port,
     normal: Port,
     // Two generations of completion bits by nominal tick and rank. A generation
@@ -15,14 +15,14 @@ struct Repair {
 }
 
 impl Repair {
-    fn new()->Self {
+    pub(super) fn new()->Self {
         Self{urgent:Port::new(Policy::Whole),normal:Port::new(Policy::Whole),ok:[0;200],hold:0}
     }
-    fn same_state(&self,prev:&Self)->bool {
+    pub(super) fn same_state(&self,prev:&Self)->bool {
         self.hold==prev.hold && self.ok==prev.ok && self.urgent.same_state(&prev.urgent) &&
             self.normal.same_state(&prev.normal)
     }
-    fn step(&mut self,grant:u16,guard:Option<(&[u16],usize)>,incoming:impl Iterator<Item=Arrival>,scratch:&mut [Vec<Arrival>;2],
+    pub(super) fn step(&mut self,grant:u16,guard:Option<(&[u16],usize)>,incoming:impl Iterator<Item=Arrival>,scratch:&mut [Vec<Arrival>;2],
             mut complete:impl FnMut(u64,u8)) {
         let now=self.urgent.tick();
         assert_eq!(now,self.normal.tick());

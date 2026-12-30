@@ -1,5 +1,6 @@
 //! Loopback only. One command writes one second of per-packet timings, no wall-clock data.
 #[allow(dead_code)]
+#[path="frame_codec.rs"]
 mod frame_codec;
 use frame_codec::*;
 use std::io::{BufWriter,Write,ErrorKind};
@@ -17,7 +18,7 @@ fn origin(slot: usize) -> Anchor {
     Anchor {slot:slot as u16,epoch:1,metres:[0;3]}
 }
 
-fn sample(k: usize,hz: usize) -> Frame {
+pub(crate) fn sample(k: usize,hz: usize) -> Frame {
     let (tick,slot) = (k/N,k%N);
     let t = tick as f32/hz as f32;
     let theta = 0.03125*slot as f32+t;
@@ -55,7 +56,7 @@ fn nominal(i: usize,hz: usize,phases: &[usize]) -> u64 {
     ((i/GROUPS*100+phases[i%GROUPS])*1_000_000/(hz/10)) as u64
 }
 
-fn write(w: &mut [u8],i: usize,width: usize,frames: &[Frame],fast: bool) {
+pub(crate) fn write(w: &mut [u8],i: usize,width: usize,frames: &[Frame],fast: bool) {
     w[..4].copy_from_slice(&[b'O',b'F',1,width as u8]);
     w[4..8].copy_from_slice(&1u32.to_le_bytes());
     w[8..12].copy_from_slice(&((i/GROUPS) as u32).to_le_bytes());
@@ -72,7 +73,7 @@ fn write(w: &mut [u8],i: usize,width: usize,frames: &[Frame],fast: bool) {
     }
 }
 
-fn read(w: &[u8],hz: usize,width: usize,fast: bool) -> Option<(usize,[Frame;8])> {
+pub(crate) fn read(w: &[u8],hz: usize,width: usize,fast: bool) -> Option<(usize,[Frame;8])> {
     if w.len()!=PREFIX+width*8 || w[..8]!=[b'O',b'F',1,width as u8,1,0,0,0] {return None}
     let tick = u32::from_le_bytes(w[8..12].try_into().ok()?) as usize;
     let start = PREFIX+usize::from(width==50);
