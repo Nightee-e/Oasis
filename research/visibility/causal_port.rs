@@ -50,6 +50,35 @@ impl Port {
 
     pub fn tick(&self) -> u64 {self.next}
 
+    /// Move already queued whole charges to the other queue at a tick boundary.
+    /// Keep the source's seen bits to prevent duplicate admission.
+    #[allow(dead_code)]
+    pub fn promote(&mut self, to:&mut Self, mut select:impl FnMut(u64,u8)->bool) {
+        assert!(self.tick()==to.tick() && self.policy==Policy::Whole && to.policy==Policy::Whole);
+        let mut work=self.ages & ((1<<62)-1);
+        while work!=0 {
+            let age=work.trailing_zeros();
+            let flag=1u64<<age;
+            work &= !flag;
+            let stamp=self.next-1-u64::from(age);
+            let idx=stamp as usize & 63;
+            let (src,dst)=(&mut self.ring[idx],&mut to.ring[idx]);
+            let mut ranks=src.pending;
+            while ranks!=0 {
+                let k=ranks.trailing_zeros() as usize;
+                let bit=1u32<<k;
+                ranks&=!bit;
+                if !select(stamp,k as u8) {continue}
+                assert_eq!(dst.seen & bit,0);
+                dst.seen|=bit;
+                dst.pending|=bit;
+                dst.left[k]=std::mem::take(&mut src.left[k]);
+                src.pending&=!bit;
+                to.ages|=flag;
+            }
+            if src.pending==0 {self.ages&=!flag}
+        }
+    }
     pub fn same_state(&self, other: &Self) -> bool {
         self.policy==other.policy && self.ages==other.ages &&
         (1..=WINDOW).all(|d|{
@@ -170,4 +199,21 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn move_only_live_work() {
+        let mut a=Port::new(Policy::Whole);
+        let mut b=Port::new(Policy::Whole);
+        for t in 0..63 {
+            let jobs=if t==0 || t==1 {vec![job(t,0,1),job(t,1,2)]} else {vec![]};
+            a.step(0,jobs,|_,_,_,_|unreachable!());
+            b.step(0,[],|_,_,_,_|unreachable!());
+        }
+        a.promote(&mut b,|_,r|r==1);
+        let mut log=vec![];
+        let x=a.step(5,[job(1,1,1)],|n,r,p,_|log.push((n,r,p)));
+        let y=b.step(5,[],|n,r,p,_|log.push((n,r,p)));
+        assert_eq!((x.expired,x.rejected,x.sent,y.sent),(2,1,1,2));
+        assert_eq!(log,[(1,0,1),(1,1,2)]);
+    }
+
 }
