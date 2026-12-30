@@ -21,6 +21,7 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 - [保持设备和额度不变，调整汇总角色的 16 次 Windows 实测](analysis/placement.md)
 - [Mac 对最差有序对、整窗完整度和大规模统计的复核](research/visibility/placement-windows.md)
 - [Mac 两版千人回环的计数差异及跨线程预测](research/visibility/mac-loopback.md)
+- [Mac 0.8.3 千人回环分批与补读](research/visibility/mac-publication.md) · [Windows 0.9 的同批上行复核](analysis/publication-windows.md)
 - [低额度设备能否分担总汇节点的工作](analysis/split-root.md)
 - [最忙节点的请求数降到下界后，其他 99 人能收到多少](analysis/solo-root.md)
 - [100 节点真实共用限速出口时，舞台收件和好友动作怎样互相影响](analysis/stage.md) · [逐段字节下界](research/visibility/diamond-admission.md)
