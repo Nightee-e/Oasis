@@ -9,7 +9,7 @@ use std::{
 };
 
 pub(super) const HEADER:&str="lanes,selected,failed,missing,late_decode,in_time,call_fit,return_fit,both,empty,miss_run,min,decode_gap_ns,late_call,late_return,max_return_lag_ns";
-type Packet = [u8; 412];
+pub(super) type Packet = [u8; 412];
 
 pub(super) fn packets() -> Vec<Packet> {
     // Repeat the motion path once a second, with distinct IDs and sample times.
@@ -34,14 +34,14 @@ fn finish(prev: u64, ready: u64, bytes: u16) -> u64 {
     prev.max(ready) + u64::from(bytes) * BYTE
 }
 
-fn tick(t: usize) -> u64 {
+pub(super) fn tick(t: usize) -> u64 {
     (100 + t as u64) * TICK
 }
 fn deadline(t: usize, age: u8) -> u64 {
     tick(t) + (73 - u64::from(age)) * TICK
 }
 
-fn receive(rx: UdpSocket, base: Instant, packets: &[Packet], done: &AtomicBool) -> Vec<u64> {
+pub(super) fn receive(rx: UdpSocket, base: Instant, packets: &[Packet], done: &AtomicBool) -> Vec<u64> {
     let mut seen = vec![0; JOBS];
     let mut buf = [0; 1200];
     let mut until = None;
@@ -78,8 +78,18 @@ fn receive(rx: UdpSocket, base: Instant, packets: &[Packet], done: &AtomicBool) 
     seen
 }
 
-fn lane(id: usize, lanes: usize) -> usize {
+pub(super) fn lane(id: usize, lanes: usize) -> usize {
     id / CYCLES % lanes
+}
+
+pub(super) fn sockets() -> (UdpSocket,UdpSocket) {
+    let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+    tx.connect(rx.local_addr().unwrap()).unwrap();
+    rx.connect(tx.local_addr().unwrap()).unwrap();
+    rx.set_read_timeout(Some(Duration::from_millis(20)))
+        .unwrap();
+    (tx,rx)
 }
 
 pub(super) fn play(
@@ -107,12 +117,7 @@ pub(super) fn play(
     let pair = |index: usize| {
         let done = AtomicBool::new(false);
         thread::scope(|scope| {
-            let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
-            let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
-            tx.connect(rx.local_addr().unwrap()).unwrap();
-            rx.connect(tx.local_addr().unwrap()).unwrap();
-            rx.set_read_timeout(Some(Duration::from_millis(20)))
-                .unwrap();
+            let (tx,rx) = sockets();
             let mut calls = vec![[0u64; 2]; JOBS];
             let reader = scope.spawn(|| receive(rx, base, packets, &done));
             assert!(clock() < tick(0) - TICK);

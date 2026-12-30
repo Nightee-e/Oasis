@@ -5,6 +5,8 @@ use std::time::Instant;
 
 #[path = "dispatch_udp.rs"]
 mod udp;
+#[path = "calendar_udp.rs"]
+pub(super) mod calendar_udp;
 
 // Scale by 9 * 13888 to avoid rounding either the 1/9000 s gate or the link.
 const BYTE: u64 = 1_000_000;
