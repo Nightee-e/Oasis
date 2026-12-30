@@ -20,8 +20,9 @@ fn attempt(job: &Job, previous: u64) -> u64 {
     (job.start + WIDTH).max(previous + WIDTH)
 }
 
-fn eligible(job: &Job, ready: u64, now: u64) -> bool {
-    ready > 0 && ready <= job.start && (job.start + WIDTH..job.start + 2 * WIDTH).contains(&now)
+fn permits(job: &Job, ready: u64, now: u64, grace: u64) -> bool {
+    let paid = job.start + WIDTH;
+    ready > 0 && ready <= job.start && (paid..paid + grace).contains(&now)
 }
 
 fn floor(bits: &[bool]) -> usize {
@@ -54,6 +55,13 @@ fn before_seven(at: u64, due: u64) -> bool {
     at != 0 && at <= due - 9 * TICK
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Base,
+    Tail,
+    Grace(bool),
+}
+
 fn measure(
     m: &Model,
     jobs: &[Job],
@@ -61,8 +69,13 @@ fn measure(
     packets: &[udp::Packet],
     lanes: usize,
     policy: Policy,
-    report_seven: bool,
+    mode: Mode,
 ) {
+    let grace = if mode == Mode::Grace(true) {
+        TICK
+    } else {
+        WIDTH
+    };
     // A write-once capture per generation avoids reusing a payload after wrap.
     let payload: Vec<OnceLock<udp::Packet>> = (0..ALL).map(|_| OnceLock::new()).collect();
     let ready: Vec<_> = (0..ALL).map(|_| AtomicU64::new(0)).collect();
@@ -163,7 +176,7 @@ fn measure(
             wait(attempt(job, previous));
             let received = ready[compact(job.id)].load(Ordering::Acquire);
             let at = clock();
-            let value = if eligible(job, received, at) {
+            let value = if permits(job, received, at, grace) {
                 previous = at;
                 at
             } else {
@@ -188,6 +201,7 @@ fn measure(
     let mut admitted = vec![false; ALL];
     let mut timely = vec![false; ALL];
     let mut seven = vec![false; ALL];
+    let (mut delayed, mut delayed7, mut delayed8) = (0, 0, 0);
     for (job, out) in jobs.iter().zip(&release) {
         let i = compact(job.id);
         let arrival = ready[i].load(Ordering::Acquire);
@@ -211,7 +225,12 @@ fn measure(
             }
             continue;
         }
-        assert!(eligible(job, arrival, at) && at >= prior + WIDTH);
+        assert!(permits(job, arrival, at, grace) && at >= prior + WIDTH);
+        if at >= job.start + 2 * WIDTH {
+            delayed += 1;
+            delayed7 += usize::from(before_seven(got, job.due));
+            delayed8 += usize::from(got > 0 && got <= job.due);
+        }
         prior = at;
         admitted[i] = true;
         if call == 0 {
@@ -247,7 +266,11 @@ fn measure(
     let expired: usize = sinks.iter().map(|v| v.2).sum();
     let skipped = if policy == Policy::Skip { expired } else { 0 };
     let out_failed = passed - sent - skipped;
-    if report_seven {
+    if let Mode::Grace(wide) = mode {
+        assert!(wide || delayed == 0);
+        print!("{delayed},{delayed7},{delayed8},");
+    }
+    if mode != Mode::Base {
         let (n, low, run7) = quality(&seven);
         let floor7 = floor(&seven);
         let groups7 = seven
@@ -305,7 +328,7 @@ pub(crate) fn run(input: &Path, stable: &Path, reserve: &Path) {
                         &packets,
                         lanes,
                         Policy::All,
-                        false,
+                        Mode::Base,
                     );
                 }
             }
@@ -330,13 +353,13 @@ pub(crate) fn expiry(input: &Path, reserve: &Path) {
                 } else {
                     Policy::Count
                 };
-                measure(&m, &jobs, &frames, &packets, lanes, policy, false);
+                measure(&m, &jobs, &frames, &packets, lanes, policy, Mode::Base);
             }
         }
     }
 }
 
-pub(crate) fn tail(input: &Path, reserve: &Path, spread: &Path) {
+pub(crate) fn tail(input: &Path, reserve: &Path, spread: &Path, grace_pair: bool) {
     let (m, carry) = load(input);
     let alt = read_carry(spread);
     for gate in ["original", "early"] {
@@ -352,7 +375,12 @@ pub(crate) fn tail(input: &Path, reserve: &Path, spread: &Path) {
     ];
     let packets = udp::packets();
     let frames = frames();
-    println!("trial,spread,prep,skip,seven,min7,run7,floor7,groups7,expired,skipped,{FIELDS}");
+    let head = if grace_pair {
+        "wide,prep,skip,delayed,delayed7,delayed8"
+    } else {
+        "spread,prep,skip"
+    };
+    println!("trial,{head},seven,min7,run7,floor7,groups7,expired,skipped,{FIELDS}");
     for trial in 0..4 {
         for a in 0..2 {
             let prep = (trial + a) % 2;
@@ -366,15 +394,12 @@ pub(crate) fn tail(input: &Path, reserve: &Path, spread: &Path) {
                 let first = (trial + trial / 2 + prep + skip) % 2;
                 for variant in [first, 1 - first] {
                     print!("{trial},{variant},{prep},{skip},");
-                    measure(
-                        &m,
-                        &plans[variant][prep],
-                        &frames,
-                        &packets,
-                        2,
-                        policy,
-                        true,
-                    );
+                    let (plan, mode) = if grace_pair {
+                        (1, Mode::Grace(variant == 1))
+                    } else {
+                        (variant, Mode::Tail)
+                    };
+                    measure(&m, &plans[plan][prep], &frames, &packets, 2, policy, mode);
                 }
             }
         }
@@ -384,6 +409,24 @@ pub(crate) fn tail(input: &Path, reserve: &Path, spread: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_grace_preserves_payment_and_ready_time() {
+        let x = 50 * WIDTH;
+        let j = Job {
+            id: 0,
+            gate: x,
+            ready: x,
+            start: x,
+            due: x + 9 * TICK + WIDTH,
+        };
+        assert!(!permits(&j, x, x + 2 * WIDTH, WIDTH));
+        assert!(permits(&j, x, x + 2 * WIDTH, TICK));
+        assert!(!permits(&j, x + 1, x + 2 * WIDTH, TICK));
+        assert!(!permits(&j, x, x + WIDTH - 1, TICK));
+        assert!(permits(&j, x, x + WIDTH + TICK - 1, TICK));
+        assert!(!permits(&j, x, x + WIDTH + TICK, TICK));
+    }
 
     #[test]
     fn one_ms_left_counts_equality_but_not_absence() {
@@ -416,12 +459,12 @@ mod tests {
         };
         assert_eq!(attempt(&j, 0), x + WIDTH);
         assert_eq!(attempt(&j, x + 1), x + WIDTH + 1);
-        assert!(eligible(&j, x, x + WIDTH));
-        assert!(!eligible(&j, 0, x + WIDTH));
-        assert!(!eligible(&j, x + 1, x + WIDTH));
-        assert!(!eligible(&j, x, x + WIDTH - 1));
-        assert!(eligible(&j, x, x + 2 * WIDTH - 1));
-        assert!(!eligible(&j, x, x + 2 * WIDTH));
+        assert!(permits(&j, x, x + WIDTH, WIDTH));
+        assert!(!permits(&j, 0, x + WIDTH, WIDTH));
+        assert!(!permits(&j, x + 1, x + WIDTH, WIDTH));
+        assert!(!permits(&j, x, x + WIDTH - 1, WIDTH));
+        assert!(permits(&j, x, x + 2 * WIDTH - 1, WIDTH));
+        assert!(!permits(&j, x, x + 2 * WIDTH, WIDTH));
     }
 
     #[test]
