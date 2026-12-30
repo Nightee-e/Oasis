@@ -1,0 +1,5 @@
+source,gate,assigned,miss,worst,run,empty,stale,peak,gap,head,tail,later_slots,same_selection
+stable,original,105955,6545,80,2,0,1267,356,300,16,1680,1731,1
+stable,early,104998,7502,79,2,0,4705,359,302,13896,1680,2475,1
+bridge,original,105955,6545,80,2,0,1256,356,300,16,1680,2129,1
+bridge,early,104998,7502,79,2,0,4693,359,302,13896,1680,2912,1
