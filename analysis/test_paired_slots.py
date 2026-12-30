@@ -47,6 +47,37 @@ class CalendarTests(unittest.TestCase):
                 expected = (134090,133202) if ack == 6 else (179265,178377)
                 self.assertEqual(count, expected[parity])
 
+    def test_alternating_25_hz(self):
+        # Alternate disjoint sets of 5,000 colours every 20 ms.
+        for guard in (0, 1):
+            row = m["generate"](6, guard, 50, 25000, 327, 5000)
+            m["verify"](row)
+            phases = [t for t,n in enumerate(row["samples"]) for _ in range(n)]
+            phases += [t+100 for t in phases]
+            first = row["first"]
+            for tick,n in enumerate(row["slots"]):
+                for index in range(first, first+n):
+                    release = (index//10000)*200 + phases[index%10000]
+                    self.assertTrue(release <= tick < release + (8-guard)*5)
+                first += n
+            self.assertEqual(first-row["first"], 25*10000)
+
+    def test_ninety_two_windows(self):
+        # T64, J=1. Two intervals cover at least 20 samples of every phase.
+        batches = runpy.run_path(str(HERE/"regional_clock.py"))["batches"]
+        coverage = [0]*100  # constant within each half-open ninth of a ms
+        capacities = []
+        for start,end in ((963,1062), (443,582)):
+            fixed = sum(size for at,d,size,p in batches(1,0,False,40,64)
+                        for t in range(at+14*(p == 500), end, p)
+                        if start <= t+1 and t+d <= end)
+            capacities.append(((end-start)*125000-fixed)//75)
+            for tick in range(9*(start-1),9*(end-8)):
+                coverage[tick%100] += 1
+        self.assertEqual(capacities, [81313,118083])
+        self.assertEqual(min(coverage), 20)
+        self.assertLess(sum(capacities), min(coverage)*10000)
+
     def test_fixtures_and_limits(self):
         rows = list(map(json.loads, (HERE/"paired-slots.jsonl").read_text().splitlines()))
         self.assertEqual(len(rows), 20)

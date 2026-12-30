@@ -51,6 +51,8 @@ def report(rows, paired):
         if delays:
             print("launch ms median / p95", median(delays)/1e6, delays[len(delays)*95//100]/1e6,
                   "bytes per delivery", round(totals["charged"]/totals["received"], 3))
+            print("launches over 1 ms", sum(t > 1_000_000 for t in delays), "of", len(delays),
+                  "max ms", delays[-1]/1e6)
 
 
 if __name__ == "__main__":

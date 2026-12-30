@@ -31,6 +31,9 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 - [52 次两跳对照，去重后能收到多少代](analysis/timing.md) · [单路等待下界](research/visibility/wait-frontier.md) · [两次停转为什么不能只靠缓冲补救](research/visibility/core-recovery.md)
 - [双树十跳与最忙区域出口](research/visibility/pipeline.md) · [Mac 84 次实发](research/visibility/pipeline-mac.md) · [Windows 72 次实发，收件与写入的 CPU 代价](analysis/guard-windows.md)
 - [舞台、回执与反馈同时通过 1 Gbit/s 链路，还能接多少好友](analysis/regional-clock.md) · [逐区分方向复算](analysis/regional_clock.py)
+- [共享出口的截止限制](research/visibility/shared-egress.md) · [任意时刻触发时让两端同时有空](research/visibility/port-calendar.md) · [固定采样的双发容量](research/visibility/sample-cuts.md)
+- [全员跨区配对的两套方案](analysis/paired-slots.md) · [逐代双发 60 Hz](research/visibility/full-pairs.md) · [逐代双发 90 Hz](research/visibility/ninety.md)
+- [Windows 双向 Core 动作的真实计费与等待](analysis/pose-meter.md) · [Mac 发包等待实验](research/visibility/wake-mac.md)
 
 ### 公共画面的更新与停顿
 
