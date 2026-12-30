@@ -80,6 +80,42 @@ impl Repair {
     }
 }
 
+// Equal prices only. Earlier deadlines win except for a certified exchange.
+// Within one deadline, give precedence to groups that missed a generation.
+fn ties(gates:&Gates,slots:&[u16],delays:&mut [u8],advance:bool)->usize {
+    let mut q=Port::new(Policy::Whole);
+    let mut ok=[0u32;200];
+    let mut high=[0u32;64];
+    for pass in 0..8 {
+        let before=q.clone();
+        let old=ok;
+        delays.fill(0);
+        for t in 0..S {
+            let now=q.tick();
+            let tick=now as usize;
+            ok[tick%200]=0;
+            high[tick%64]=!ok[(tick+100)%200];
+            let incoming=gates.at[t%TICKS].iter().filter_map(|r|{
+                Some(Arrival{nominal:now.checked_sub(r.lag as u64)?,rank:r.rank,bytes:FEE as u16})
+            });
+            let result=q.step_ranked(slots[t%TICKS]*FEE as u16,incoming,
+                |nominal|high[nominal as usize%64],advance.then_some((FEE as u16,slots)),|stamp,rank,_,done|{
+                    assert!(done);
+                    ok[stamp as usize%200]|=1<<rank;
+                    let g=gates.first[stamp as usize%100]+rank as usize;
+                    let j=g*CYCLES+(stamp as usize/100)%CYCLES;
+                    assert_eq!(delays[j],0);
+                    delays[j]=10+(now-stamp) as u8;
+                });
+            assert_eq!(result.rejected,0);
+        }
+        // For live stamps t-1 through t-63, high is fully determined by
+        // ok[t-101 .. t-163], all still held in the two-generation history.
+        if pass>0 && old==ok && q.same_state(&before) {return pass+1}
+    }
+    panic!("tie policy did not close");
+}
+
 fn schedule(gates:&Gates,slots:&[u16],fees:&[u16],delays:&mut [u8],guard:Option<usize>)->usize {
     let mut q=Repair::new();
     let mut scratch=[Vec::new(),Vec::new()];
@@ -125,7 +161,7 @@ fn stats(t:&Stats)->String {
             t.stale,t.worst_stale,t.peak_age)
 }
 
-pub(super) fn compare(m:&Model,gates:&Gates,plan:usize,side:u8,stride:i32,guard:Option<usize>)->String {
+pub(super) fn compare(m:&Model,gates:&Gates,plan:usize,side:u8,stride:i32,guard:Option<usize>,tied:Option<bool>)->String {
     let fees=m.charges(side,stride);
     let slots=&m.slots[plan-2];
     let ready=earliest(gates);
@@ -134,9 +170,13 @@ pub(super) fn compare(m:&Model,gates:&Gates,plan:usize,side:u8,stride:i32,guard:
     let mut base=vec![0;JOBS];
     replay(gates,slots,&fees,Policy::Whole,&mut base);
     let mut repair=vec![0;JOBS];
-    let rounds=schedule(gates,slots,&fees,&mut repair,guard);
+    let rounds=if let Some(advance)=tied {
+        assert_eq!(stride,-5);
+        ties(gates,slots,&mut repair,advance)
+    } else {schedule(gates,slots,&fees,&mut repair,guard)};
     let a=summarize(&base);
     let b=summarize(&repair);
+    if tied.is_some() {assert_eq!(a.completed,b.completed);}
     for s in [&a,&b] {
         assert!(s.worst<=bound.worst && s.longest>=bound.longest);
         assert!(s.stale>=bound.stale && s.worst_stale>=bound.worst_stale);
