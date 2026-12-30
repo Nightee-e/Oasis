@@ -10,7 +10,9 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 
 | 要回答的问题 | 当前证据 | 仍需验证 |
 |---|---|---|
-| 多人同时挤在一个出口，好友会停多久 | [双路快编和联合回放](analysis/joint-windows.md)，同步高峰下优先照顾上代漏发的组，最长交付间距由 70.44 降至 28.67 ms，部分组收到更少 | 真机上的优先队列成本、跨设备抖动和玩家能接受的停顿 |
+| 排到的动作能否及时发出去 | [Windows 出口 32 对实发](analysis/dispatch-windows.md)，单路与双路按时解码率为 85.72% 和 99.44%。把另测费用计入同一出口预算，双路两项同时通过 70.43% | 同一受限链路逐包计费、跨机传播及头显显示 |
+| 同时考虑发送和接收能力，最多能发多少 | [分散到 1,250 个目的区](research/visibility/destination-port.md)，已知四类重复输入并能及时协商时，每方向 45 万批中的最少漏发数为 1,709，提前一格截单后为 1,829 | 各地就绪时间独立变化时，预装配额能保证多少交付 |
+| 多人同时挤在一个出口，好友会停多久 | [双路快编和联合回放](analysis/joint-windows.md)，同步高峰下优先照顾上代漏发的组，回放最长交付间距由 70.44 降至 28.67 ms，部分组收到更少 | 跨设备抖动和玩家能接受的停顿 |
 | 最紧的时间窗还能留多少余量 | [两档都能统一多留 4 个发送位置](analysis/window-margin.md)，90 Hz 合成错峰回放逾期减少，Windows 本地赶上预约的总包数下降 | 让实际就绪与传输开销在同一条时间线上竞争 |
 | 一台设备能否准备好一万份姿态 | [同程序分机复测与 Windows 分流](analysis/frame-windows.md)，双路 60 Hz 四段共 30 万包都赶上模拟预约，90 Hz 仅 175,349/450,000 | 长时热负荷、实际分散上行、逐批带宽和渲染 |
 | 目的区分散后如何节省转发开销 | [同一条 QUIC 连接的 72 段对照](analysis/stream-meter.md)，限速八邻居时持续子流按时交付 6,144/6,144，逐批请求为 595/6,144 | 持续流在丢包、断线、重连下的等待和恢复 |
@@ -46,6 +48,7 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 - [采样相位可选时的四个上界](research/visibility/adaptive-trunk.md) · [两机完整姿态复测和双路分流](analysis/frame-windows.md)
 - [采样削峰和费用高峰](research/visibility/stream-bursts.md) · [Mac 快速编解码](research/visibility/field-speed.md) · [Windows 对照及周期排程的余量](analysis/window-margin.md)
 - [固定采样下每 7 ms 至少 645 次机会](research/visibility/window-service.md) · [Mac 联合回放](research/visibility/joint-port.md) · [Windows 双路与优先策略](analysis/joint-windows.md)
+- [两机逐组得失和优先队列](research/visibility/fair-port.md) · [Mac 双向配对证明](research/visibility/destination-port.md) · [Windows 实发与无协商时的接收配额](analysis/dispatch-windows.md)
 
 ### 公共画面的更新与停顿
 
