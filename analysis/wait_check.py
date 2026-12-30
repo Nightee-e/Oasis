@@ -71,6 +71,8 @@ def inspect(r):
                 c["previous_read"] += prev*STEP + earlier[1] <= start+t
                 c["previous_ack_by_next"] += ack < start+STEP
             if p[0] is not None:
+                assert p[4] is not None and p[4] >= p[0]
+                c["first_response_over_40"] += p[4]-p[0] > 40_000_000
                 prev = g
     assert not waits and c["O"] == c["timely_paths"]
     assert c["U"] == c["busy"] and c["required_repairs"] == 200 - c["O"]
