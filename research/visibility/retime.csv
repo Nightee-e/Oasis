@@ -1,0 +1,5 @@
+input,selection,assigned,miss,worst,run,empty,stale,peak,gap,replaced,retained,moved,changed,dual
+original,peak,105955,6545,80,2,0,1267,356,300,1487,104468,10052,14992,
+original,stable,105955,6545,80,2,0,1895,356,300,1487,104468,148,1635,148
+early,peak,104998,7502,79,2,0,4705,359,302,2098,102900,12066,21231,
+early,stable,104998,7502,79,2,0,6168,359,302,2098,102900,694,2792,694
