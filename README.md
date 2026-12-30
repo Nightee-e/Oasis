@@ -12,6 +12,9 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 
 - [两种方案如何用真机对比，以及首轮分配实验的验收条件](analysis/validation.md)
 - [保持设备和额度不变，调整汇总角色的 16 次 Windows 实测](analysis/placement.md)
+- [Mac 对最差有序对、整窗完整度和大规模统计的复核](research/visibility/placement-windows.md)
+- [Mac 两版千人回环的计数差异及跨线程预测](research/visibility/mac-loopback.md)
+- [低额度设备能否分担总汇节点的工作](analysis/split-root.md)
 - [逐代送齐与允许跳过快照的两种单故障保障](research/visibility/continuity.md)
 - [整区停止转发时，两种保障各需要多大出口](research/visibility/shared-risk.md)
 - [换岗时的停顿、物理检查点成本与整次操作的验收](analysis/recovery.md)
