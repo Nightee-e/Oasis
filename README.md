@@ -28,6 +28,9 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 - [Mac 分跳复核与逐人得失](research/visibility/stage-audit.md) · [限制源端积压和中继跳过过期快照的四组对照](analysis/admission.md)
 - [固定总上行，给源、两台中继还是观众增加额度](analysis/budget.md) · [40 次试验及 6,545 种整数分配的复核程序](analysis/budget_check.py)
 - [Mac 的预算上界与灵敏度证明](research/visibility/share-budget.md) · [72 对覆盖缺口如何产生](research/visibility/pair-audit.md) · [等待首跳会增加多少有效快照](analysis/wait.md)
+- [52 次两跳对照，去重后能收到多少代](analysis/timing.md) · [单路等待下界](research/visibility/wait-frontier.md) · [两次停转为什么不能只靠缓冲补救](research/visibility/core-recovery.md)
+- [双树十跳与最忙区域出口](research/visibility/pipeline.md) · [Mac 84 次实发](research/visibility/pipeline-mac.md) · [Windows 72 次实发，收件与写入的 CPU 代价](analysis/guard-windows.md)
+- [舞台、回执与反馈同时通过 1 Gbit/s 链路，还能接多少好友](analysis/regional-clock.md) · [逐区分方向复算](analysis/regional_clock.py)
 
 ### 公共画面的更新与停顿
 
