@@ -1,9 +1,14 @@
 //! Replay only the exit, with real clock pacing and a connected loopback pair.
 //! Always attempt the full selection. Two serialization ledgers are counterfactual.
 use super::*;
-use std::{io::ErrorKind, net::UdpSocket, sync::OnceLock, time::Duration};
+use std::{
+    io::ErrorKind,
+    net::UdpSocket,
+    sync::{atomic::AtomicBool, OnceLock},
+    time::Duration,
+};
 
-pub(super) const HEADER:&str="selected,failed,missing,late_decode,in_time,call_fit,return_fit,both,empty,miss_run,min,decode_gap_ns";
+pub(super) const HEADER:&str="lanes,selected,failed,missing,late_decode,in_time,call_fit,return_fit,both,empty,miss_run,min,decode_gap_ns,late_call,late_return,max_return_lag_ns";
 type Packet = [u8; 412];
 
 pub(super) fn packets() -> Vec<Packet> {
@@ -36,10 +41,18 @@ fn deadline(t: usize, age: u8) -> u64 {
     tick(t) + (73 - u64::from(age)) * TICK
 }
 
-fn receive(rx: UdpSocket, base: Instant, packets: &[Packet]) -> Vec<u64> {
+fn receive(rx: UdpSocket, base: Instant, packets: &[Packet], done: &AtomicBool) -> Vec<u64> {
     let mut seen = vec![0; JOBS];
     let mut buf = [0; 1200];
-    while base.elapsed() < Duration::from_millis(8300) {
+    let mut until = None;
+    loop {
+        if done.load(Ordering::Acquire) {
+            let end = until.get_or_insert_with(|| Instant::now() + Duration::from_millis(200));
+            if Instant::now() >= *end {
+                break;
+            }
+        }
+        assert!(base.elapsed() < Duration::from_secs(60), "sender stopped");
         let n = match rx.recv(&mut buf) {
             Ok(n) => n,
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => continue,
@@ -65,21 +78,25 @@ fn receive(rx: UdpSocket, base: Instant, packets: &[Packet]) -> Vec<u64> {
     seen
 }
 
-pub(super) fn play(input: &Input, guard: bool, prep: u64, carry: &[u64], packets: &[Packet]) {
+fn lane(id: usize, lanes: usize) -> usize {
+    id / CYCLES % lanes
+}
+
+pub(super) fn play(
+    input: &Input,
+    guard: bool,
+    prep: u64,
+    carry: &[u64],
+    packets: &[Packet],
+    lanes: usize,
+) {
     let (mut q, at) = settle(input, guard);
     let old = q.clone();
-    let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
-    tx.connect(rx.local_addr().unwrap()).unwrap();
-    rx.connect(tx.local_addr().unwrap()).unwrap();
-    rx.set_read_timeout(Some(Duration::from_millis(20)))
-        .unwrap();
 
     // Single-use cells avoid a blocking wakeup on every gate. No queue decisions
     // or sockets are shared between trials.
     let cells: Vec<OnceLock<Vec<Command>>> = (0..S).map(|_| OnceLock::new()).collect();
     let buffers: Vec<_> = (0..S).map(|_| Vec::with_capacity(32)).collect();
-    let mut calls = vec![[0u64; 2]; JOBS];
     let base = Instant::now() + Duration::from_millis(50);
     let clock = || base.elapsed().as_nanos() as u64 * NS;
     let wait = |until: u64| {
@@ -87,8 +104,46 @@ pub(super) fn play(input: &Input, guard: bool, prep: u64, carry: &[u64], packets
             std::hint::spin_loop()
         }
     };
-    let seen = thread::scope(|scope| {
-        let reader = scope.spawn(|| receive(rx, base, packets));
+    let pair = |index: usize| {
+        let done = AtomicBool::new(false);
+        thread::scope(|scope| {
+            let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
+            let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+            tx.connect(rx.local_addr().unwrap()).unwrap();
+            rx.connect(tx.local_addr().unwrap()).unwrap();
+            rx.set_read_timeout(Some(Duration::from_millis(20)))
+                .unwrap();
+            let mut calls = vec![[0u64; 2]; JOBS];
+            let reader = scope.spawn(|| receive(rx, base, packets, &done));
+            assert!(clock() < tick(0) - TICK);
+            for (t, cell) in cells.iter().enumerate() {
+                wait(tick(t) + carry[t % TICKS] * BYTE);
+                let batch = loop {
+                    if let Some(v) = cell.get() {
+                        break v;
+                    }
+                    assert!(base.elapsed() < Duration::from_secs(60), "producer stopped");
+                    std::hint::spin_loop();
+                };
+                for cmd in batch {
+                    if lane(cmd.id, lanes) != index {
+                        continue;
+                    }
+                    let pair = &mut calls[cmd.id];
+                    let packet = &packets[cmd.id];
+                    pair[0] = clock();
+                    if let Ok(n) = tx.send(packet) {
+                        pair[1] = clock();
+                        assert_eq!(n, packet.len());
+                    }
+                }
+            }
+            done.store(true, Ordering::Release);
+            (calls, reader.join().unwrap())
+        })
+    };
+    let traces = thread::scope(|scope| {
+        let other = (lanes == 2).then(|| scope.spawn(|| pair(1)));
         scope.spawn(|| {
             let mut scratch = [Vec::with_capacity(64), Vec::with_capacity(64)];
             for (t, mut out) in buffers.into_iter().enumerate() {
@@ -97,30 +152,11 @@ pub(super) fn play(input: &Input, guard: bool, prep: u64, carry: &[u64], packets
                 assert!(cells[t].set(out).is_ok());
             }
         });
-        for (t, cell) in cells.iter().enumerate() {
-            wait(tick(t) + carry[t % TICKS] * BYTE);
-            let batch = loop {
-                if let Some(v) = cell.get() {
-                    break v;
-                }
-                assert!(
-                    base.elapsed() < Duration::from_millis(8200),
-                    "producer stopped"
-                );
-                std::hint::spin_loop();
-            };
-            for cmd in batch {
-                let pair = &mut calls[cmd.id];
-                let packet = &packets[cmd.id];
-                pair[0] = clock();
-                if let Ok(n) = tx.send(packet) {
-                    pair[1] = clock();
-                    assert_eq!(n, packet.len());
-                }
-            }
+        let mut result = vec![pair(0)];
+        if let Some(h) = other {
+            result.push(h.join().unwrap());
         }
-        assert!(base.elapsed() < Duration::from_millis(8200));
-        reader.join().unwrap()
+        result
     });
     assert!(old.same(&q));
     let (mut selected, mut failed, mut missing, mut late) = (0, 0, 0, 0);
@@ -128,11 +164,13 @@ pub(super) fn play(input: &Input, guard: bool, prep: u64, carry: &[u64], packets
     let mut timely = vec![false; JOBS];
     let mut prev = vec![0; K];
     let mut gap = 0;
+    let (mut late_call, mut late_return, mut max_lag) = (0, 0, 0);
     for (t, cell) in cells.iter().enumerate() {
         let start = tick(t) + carry[t % TICKS] * BYTE;
         let end = start + input.slots[t % TICKS] as u64 * FEE as u64 * BYTE;
         let (mut a, mut b) = (start, start);
         for cmd in cell.get().unwrap() {
+            let (calls, seen) = &traces[lane(cmd.id, lanes)];
             let [call, ret] = calls[cmd.id];
             let receipt = seen[cmd.id];
             assert!(call >= start);
@@ -145,6 +183,10 @@ pub(super) fn play(input: &Input, guard: bool, prep: u64, carry: &[u64], packets
                 continue;
             }
             assert!(ret >= call);
+            let due = deadline(t, cmd.age);
+            late_call += usize::from(call > due);
+            late_return += usize::from(ret > due);
+            max_lag = max_lag.max(ret.saturating_sub(due));
             a = finish(a, call, cmd.bytes);
             b = finish(b, ret, cmd.bytes);
             call_fit += usize::from(a <= end);
@@ -181,12 +223,21 @@ pub(super) fn play(input: &Input, guard: bool, prep: u64, carry: &[u64], packets
         // Finite sequence by source generation. Never extrapolate across trials.
         run = run.max(group.split(|ok| *ok).map(|s| s.len()).max().unwrap());
     }
-    println!("{selected},{failed},{missing},{late},{count},{call_fit},{return_fit},{both},{empty},{run},{min},{}",gap/NS);
+    assert!(late_call <= late_return && late_call <= late + missing);
+    println!("{lanes},{selected},{failed},{missing},{late},{count},{call_fit},{return_fit},{both},{empty},{run},{min},{},{late_call},{late_return},{}",gap/NS,max_lag/NS);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lane_follows_group_not_generation() {
+        for id in 0..JOBS {
+            assert_eq!(lane(id, 1), 0);
+            assert_eq!(lane(id, 2), (id / CYCLES) & 1);
+        }
+    }
 
     #[test]
     fn cpu_and_socket_wait_share_the_slot() {

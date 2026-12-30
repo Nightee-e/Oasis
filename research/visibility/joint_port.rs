@@ -1,4 +1,4 @@
-//! Periodic coupling of gate lags with measured period charges. Only --udp opens loopback sockets.
+//! Periodic coupling of gate lags with measured period charges. Only UDP trials use sockets.
 mod causal_port;
 mod dispatch_clock;
 mod fair_port;
@@ -196,8 +196,10 @@ fn run(m:&Model,gates:&Gates,plan:usize,side:u8,stride:i32)->String {
 
 fn main() {
     let mut args:Vec<_>=env::args_os().collect();
-    if args.len()==3 && (args[1]=="--clock" || args[1]=="--udp") {
-        return dispatch_clock::run(Path::new(&args[2]),args[1]=="--udp");
+    if args.len()==3 {
+        if let Some(mode)=args[1].to_str().filter(|v|matches!(*v,"--clock"|"--udp"|"--udp-both")){
+            return dispatch_clock::run(Path::new(&args[2]),mode);
+        }
     }
     let guard=if args.len()>=4 && args[args.len()-2]=="--guard" {
         let target=args.pop().unwrap().to_str().unwrap().parse::<usize>().unwrap();

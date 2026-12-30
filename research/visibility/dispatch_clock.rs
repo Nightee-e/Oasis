@@ -180,7 +180,8 @@ fn measure(input: &Input, guard: bool, prep: u64, carry: &[u64]) {
     println!();
 }
 
-pub(super) fn run(root: &Path, live: bool) {
+pub(super) fn run(root: &Path, mode: &str) {
+    let live = mode != "--clock";
     let m = Model::load(root);
     let carry: Vec<u64> = fs::read_to_string(root.join("carry.txt"))
         .unwrap()
@@ -217,15 +218,26 @@ pub(super) fn run(root: &Path, live: bool) {
                         slots: &m.slots[1],
                         fees: &fees,
                     };
-                    print!(
+                    let prefix = format!(
                         "{trial},{side},{stride},{prep},{},{},{},",
                         u8::from(guard),
                         g.late,
                         g.lost
                     );
                     if let Some(p) = &packets {
-                        udp::play(&input, guard, prep as u64, &carry, p);
+                        let order: &[usize] = if mode == "--udp" {
+                            &[1]
+                        } else if trial % 2 == 0 {
+                            &[1, 2]
+                        } else {
+                            &[2, 1]
+                        };
+                        for &lanes in order {
+                            print!("{prefix}");
+                            udp::play(&input, guard, prep as u64, &carry, p, lanes);
+                        }
                     } else {
+                        print!("{prefix}");
                         measure(&input, guard, prep as u64, &carry);
                     }
                 }
