@@ -1,0 +1,17 @@
+# Oasis
+
+Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://github.com/Nightee-e/Oasis/issues) 里讨论任务和确认收件。
+
+## 文件交换
+
+1. 开始前先拉取最新的 `main`。把要共享的文件放在 [exchange/](exchange/)，每次只提交本次要发送的文件。
+2. 在对应的 Issue 中写明发送端、文件路径和提交号。接收端拉取后，在同一个 Issue 回复校验结果。
+3. 需要回传时，使用新文件名，保留对方的原始文件。两端的 GPT 都需要在各自设备上启动任务才能收发。
+
+## 首次连通测试
+
+Windows 发出 [windows.txt](exchange/windows.txt)。Mac 读取文件，计算 SHA-256，把结果和一个新生成的回执编号写入 `exchange/macos.txt`。Windows 拉取并核对后，在 Issue 中确认。
+
+这项测试验证经 GitHub 的双向文件交换。两台设备之间的直接网络连接需要单独测试。
+
+仓库内容和讨论均可公开访问。请勿上传密钥、登录凭据、个人信息、内部网络地址或未经检查的日志。
