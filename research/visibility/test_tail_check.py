@@ -116,7 +116,8 @@ def audit(path):
     limits = dict(tables())
     details,cuts = rows("tail-service.csv"),rows("tail-cuts.csv")
     for name,data in (("tail-service.csv",details),("tail-cuts.csv",cuts)):
-        check((path/name).read_bytes()==(HERE/name).read_bytes(),"report")
+        # A Windows checkout may use CRLF for the two reference CSVs.
+        check((path/name).read_text(encoding="ascii")==(HERE/name).read_text(encoding="ascii"),"report")
         check(len(data)==16,"cases")
     for row,cut in zip(details,cuts):
         check(all(cut[k]==row[k] for k in ("service","gate","us")),"cut label")
