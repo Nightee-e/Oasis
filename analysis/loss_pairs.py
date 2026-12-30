@@ -36,8 +36,32 @@ def audit(rows):
     return pairs
 
 
-def report(path):
-    pairs = audit(read(path))
+def bookings(root):
+    schedule = tail.run_path(str(tail.SRC/"shared_schedule.py"))
+    result = {}
+    for half,folder in enumerate(("spread-1000","spread-500")):
+        for prep,gate in enumerate(("original","early")):
+            ids,_,_ = tail.selection(schedule,root/folder,gate)
+            counts = Counter(i%1250 for i in ids)
+            check(len(counts)==1250 and min(counts.values())==(84 if half else 80-prep),"bookings")
+            result[half,prep] = counts
+    return result
+
+
+def verify_booking(r,counts):
+    # The schedule repeats every 90 generations, including across a second boundary.
+    check(counts[r["w_group"]]+r["w_unselected"]==90,"worst group bookings")
+
+
+def report(path,tables):
+    rows = read(path)
+    pairs = audit(rows)
+    if tables:
+        for r in rows:
+            counts = tables[r["half"],r["prep"]]
+            check(4*sum(counts.values())==r["selected"],"booking total")
+            verify_booking(r,counts)
+        print(len(rows),"worst windows checked against calendars")
     print(path)
     totals = ["selected","seven","slack500","in_time","groups7",*STAGES]
     print("us",*totals,"floor7/run7 floor/run")
@@ -61,5 +85,7 @@ def report(path):
 
 
 if __name__=="__main__":
-    for arg in sys.argv[1:]:
-        report(Path(arg))
+    paths = list(map(Path,sys.argv[1:]))
+    tables = bookings(paths.pop(0)) if paths and paths[0].is_dir() else None
+    for path in paths:
+        report(path,tables)

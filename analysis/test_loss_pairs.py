@@ -27,6 +27,13 @@ class Loss(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.audit([dict(self.rows[0],selected=self.rows[1]["selected"]),*self.rows[1:]])
 
+    def test_worst_group_must_match_the_calendar(self):
+        r = self.rows[0]
+        table = {r["w_group"]:90-r["w_unselected"]}
+        p.verify_booking(r,table)
+        with self.assertRaises(ValueError):
+            p.verify_booking(dict(r,w_unselected=r["w_unselected"]+1),table)
+
 
 if __name__=="__main__":
     unittest.main()
