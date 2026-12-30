@@ -160,6 +160,36 @@ def compare_layouts(rows):
                                 zip(*(results[k] for k in ("00", "10", "01", "11")))))
 
 
+def check_phases(rows):
+    order = [(1, "00"), (1, "01"), (2, "01"), (2, "00")]
+    assert [(r["trial"], r["layout"], r["window"]) for r in rows] == [
+        (t, layout, w) for t, layout in order for w in range(12)]
+    for (t, layout), start in zip(order, range(0, 48, 12)):
+        batch = rows[start:start+12]
+        delays = []
+        for w, row in enumerate(batch):
+            leaf, up, down, seen = row["stages"]
+            src, dst = row["groups"]
+            assert len(src) == len(dst) == 10 and all(0 <= n <= 10 for n in src+dst)
+            assert all(n == ok+late+missing for n, ok, late, missing in row["stages"])
+            assert (leaf[0], up[0], down[0]) == (100-(w == 2), 10-(w == 3), 10)
+            assert sum(src) <= leaf[1] and sum(dst) == seen[1] and seen[0] == 10*down[1]
+            links = row["remote_ns"]
+            assert len(links) == 9
+            late = sum(end is not None and end > 125000000 for _, end in links)
+            assert down[2:] == [late, sum(end is None for _, end in links)]
+            for g, (call, end) in enumerate(links, 1):
+                assert call >= 0 and (end is None or end >= call)
+                if end is not None:
+                    delays.append(end-call)
+                assert dst[g] == (10 if end is not None and end <= 125000000 else 0)
+        delays.sort()
+        p95 = delays[(95*len(delays)+99)//100-1]
+        print(t, layout, "received", sum(sum(r["groups"][1]) for r in batch),
+              "remote observations", len(delays), "p95 ms", p95/1e6,
+              "above 125 ms from call", sum(d > 125000000 for d in delays))
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Run without -O; checks require assertions")
@@ -174,3 +204,5 @@ if __name__ == "__main__":
         totals([r for r in trials if r["case"] == case])
     layouts = source.with_name("placement-observations.jsonl")
     compare_layouts([json.loads(line) for line in layouts.read_text(encoding="utf-8").splitlines()])
+    phases = source.with_name("phase-windows.jsonl")
+    check_phases([json.loads(line) for line in phases.read_text(encoding="utf-8").splitlines()])
