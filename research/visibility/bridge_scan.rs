@@ -3,12 +3,17 @@ use crate::calendar_change::{Bridge, Change};
 use crate::shared_calendar::{Calendar, GROUPS, TICKS};
 use std::path::Path;
 
-pub(super) fn run(stable: &Path, middle: &Path) {
+pub(super) fn run(stable: &Path, middle: &Path, split: bool) {
     println!("from,to,direct,via,cut,spread,first_floor,second_floor,old,middle,new,age,gap,run");
     let period = TICKS as u64;
-    let c = 3 * period + 6033;
-    let end = c + period;
     for (old, new) in [("original", "early"), ("early", "original")] {
+        let cut = match (split, new) {
+            (true, "early") => 1533,
+            (true, _) => 5133,
+            _ => 6033,
+        };
+        let c = 3 * period + cut;
+        let end = c + period;
         let read = |dir, gate, rev| Inputs::read(&[dir; 4], &format!("{gate}-stable"), rev);
         let a = read(stable, old, 31);
         let x = read(middle, new, 32);
@@ -91,7 +96,7 @@ pub(super) fn run(stable: &Path, middle: &Path) {
         let m = exit.limits();
         assert!(peak <= m.age && gap <= m.gap && run <= m.run);
         assert_eq!(total[1], total[2]);
-        println!("{old},{new},0,{n},6033,{spread},{left},{right},{},{},{},{peak},{gap},{run}",
+        println!("{old},{new},0,{n},{cut},{spread},{left},{right},{},{},{},{peak},{gap},{run}",
                  total[0],total[1],total[2]);
     }
 }

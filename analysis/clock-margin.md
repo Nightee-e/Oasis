@@ -81,6 +81,8 @@ Windows 共 451 批发出但未观察到收件，分别在原门提前提交单�
 
 ### 为什么现在保留两种路数
 
+[Mac 32 段实发](../research/visibility/calendar-udp-mac.csv) · [Mac 复核结果](../research/visibility/calendar-mac.md)
+
 Mac 的提前门提前提交单路在全部 1,679,968 个入选批上按时解码，预约估算通过 1,679,124 批。按入选计算为 99.950%，按全部候选计算为 93.285%。同条件双路估算为 99.774%。Windows 同条件单路 39.469%，双路 92.896%。这两次各自的四次重复无法把差异归因于操作系统、处理器或后台负荷。实际部署仍需在同一受限出口测量准备完成、逐包出线、跨机到达和最终显示，分别比较每组的停顿。不能直接将本机的解码比例当成玩家体验。
 
 ## 复算
@@ -91,6 +93,7 @@ Mac 的提前门提前提交单路在全部 1,679,968 个入选批上按时解�
 python -B analysis/test_clock_margin.py
 python -IB analysis/clock_margin.py results/peak stable > bounds.csv
 python -IB analysis/calendar_check.py analysis/calendar-udp-windows.csv
+python -IB analysis/calendar_check.py research/visibility/calendar-udp-mac.csv
 python -IB analysis/dispatch_inputs.py gates
 rustc --edition=2021 -O --test research/visibility/joint_port.rs -o test_port
 ./test_port

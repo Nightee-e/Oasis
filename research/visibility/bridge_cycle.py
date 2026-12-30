@@ -112,7 +112,7 @@ def fill(cut, phase, slots, a, b, lag, raw):
     return result, [*seen, len(needs), lower, lost, paths[1], paths[2], left, right]
 
 
-def make(stable, out):
+def make(stable, out, split=False):
     out.mkdir()
     phase = (stable / "phases.bin").read_bytes()
     slots = (stable / "slots.bin").read_bytes()
@@ -134,12 +134,13 @@ def make(stable, out):
             name = new + "-rotated"
             raw = (stable / (name + ".bin")).read_bytes()
             lag = (stable / (name + "-bounds.bin")).read_bytes()
-            data, result = fill(CUT, phase, slots, ages[old], ages[new], lag, raw)
+            cut = (1533 if new == "early" else 5133) if split else CUT
+            data, result = fill(cut, phase, slots, ages[old], ages[new], lag, raw)
             (out / (name + ".bin")).write_bytes(data)
-            writer.writerow([old, new, CUT, *result])
+            writer.writerow([old, new, cut, *result])
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        raise SystemExit("bridge_cycle.py STABLE NEW_FOLDER")
-    make(*map(Path, sys.argv[1:]))
+    if len(sys.argv) < 3 or sys.argv[3:] not in ([], ["--split"]):
+        raise SystemExit("bridge_cycle.py STABLE NEW_FOLDER [--split]")
+    make(Path(sys.argv[1]), Path(sys.argv[2]), len(sys.argv) == 4)

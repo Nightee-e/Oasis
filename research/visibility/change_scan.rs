@@ -114,8 +114,8 @@ fn compare(dirs: &[&Path], from: &str, to: &str, check: bool) {
 
 fn main() {
     let args: Vec<_> = env::args_os().collect();
-    if args.len() == 4 && args[1] == "--bridge" {
-        return bridge_scan::run(Path::new(&args[2]), Path::new(&args[3]));
+    if args.len() == 4 && (args[1] == "--bridge" || args[1] == "--bridge-split") {
+        return bridge_scan::run(Path::new(&args[2]), Path::new(&args[3]), args[1] == "--bridge-split");
     }
     assert!(args.len()==5 || (args.len()==6 && args[5]=="--check"),
             "change_scan PLANS BALANCED PEAK STABLE [--check]");
