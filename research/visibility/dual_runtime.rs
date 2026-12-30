@@ -3,6 +3,7 @@
 //! Experiment only. All times relative to the nominal epoch PLUS J.
 //! At R Mbit/s and 60 Hz one ns = 3*R ticks, one byte = 24000 ticks.
 //! At 90 Hz both times are scaled by 3 so a ninth of one ms is integral.
+#[path="egress_queue.rs"]
 mod egress_queue;
 use egress_queue::{Batch,Egress};
 
@@ -44,10 +45,10 @@ pub struct Plan {
 }
 
 impl Plan {
-    fn jobs(&self, fast: bool, spread: bool) -> Result<(u64,Vec<Job>), &'static str> {
+    fn jobs(&self, fast: bool, spread: bool, later: u32) -> Result<(u64,Vec<Job>), &'static str> {
         if !(1..=1_000_000).contains(&self.mbps) || self.allowance_ms > 1
             || !matches!(self.reply_bytes,6|64) || (self.fold && self.reply_bytes != 64)
-            || !matches!(self.phases.len(),50|100) || !(1..=160).contains(&self.action_bytes)
+            || !matches!(self.phases.len(),50|100) || !(1..=1500).contains(&self.action_bytes)
             || !(1..=10000).contains(&self.phases.iter().map(|&x| x as u64).sum::<u64>())
         {
             return Err("invalid plan");
@@ -90,7 +91,11 @@ impl Plan {
                         add(time,time+8*ms,self.action_bytes,1,Kind::Action(first+i));
                     }
                 } else {
-                    add(at,at+8*ms,self.action_bytes,count,Kind::Action(first));
+                    // Nominal epoch plus J. Additional staging time applies only
+                    // to action readiness, never to the absolute deadline.
+                    let late = u64::from(later)*ms/3;
+                    let ready = (at+late)%(500*ms);
+                    add(ready,ready+8*ms-late,self.action_bytes,count,Kind::Action(first));
                 }
             }
             first += count;
@@ -102,19 +107,27 @@ impl Plan {
     /// Build an offline calendar, rejecting overload, early starts, and any
     /// partial or non-cyclic schedule. No packet is admitted before readiness.
     pub fn compile(&self) -> Result<Calendar,&'static str> {
-        self.build(false,false)
+        self.build(false,false,0)
     }
 
     /// 45 samples in 500 ms. The optional stagger assigns each colour an
     /// individual recurring phase inside its nominal ninth-ms bin.
     pub fn compile90(&self, spread: bool) -> Result<Calendar,&'static str> {
-        self.build(true,spread)
+        self.build(true,spread,0)
     }
 
-    fn build(&self, fast: bool, spread: bool) -> Result<Calendar,&'static str> {
+    /// Delay friend admission by extra thirds of a millisecond beyond J.
+    pub fn compile_staged(&self, later: u32) -> Result<Calendar,&'static str> {
+        if later >= 24 || self.allowance_ms > 1 || later+3*self.allowance_ms >= 24 {
+            return Err("no time for packet");
+        }
+        self.build(false,false,later)
+    }
+
+    fn build(&self, fast: bool, spread: bool, later: u32) -> Result<Calendar,&'static str> {
         let unit = if fast {3*BYTE} else {BYTE};
-        let (period,jobs) = self.jobs(fast,spread)?;
-        let mut q = Egress::new(jobs.len()*2,2_000_000,320_000_000);
+        let (period,jobs) = self.jobs(fast,spread,later)?;
+        let mut q = Egress::new(jobs.len()*2,2_000_000,3_000_000_000);
         let mut now = 0;
         for lap in 0..4 {
             let epoch = lap*period;

@@ -125,15 +125,17 @@ def grid_shape(hz,scale):
     return (3*scale,50*scale) if hz == 60 else (9*scale,100*scale)
 
 
-def dual_arcs(reply,delay,scale,rate=1000,size=BYTES,fold=False,hz=60,spread=False):
+def dual_arcs(reply,delay,scale,rate=1000,size=BYTES,fold=False,hz=60,spread=False,ready_ticks=None):
     """All relative demand cuts for a virtual shared calendar with phase bins."""
-    if (type(rate) is not int or rate <= 0 or type(size) is not int or not 1 <= size <= BYTES
+    if (type(rate) is not int or rate <= 0 or type(size) is not int or not 1 <= size <= 1500
             or type(scale) is not int or scale < 1):
         raise ValueError("invalid rate or friend size")
     tick,cycle = grid_shape(hz,scale)
     n = 500*tick
     span = (20-delay)*tick
-    release = delay*tick
+    release = delay*tick if ready_ticks is None else ready_ticks
+    if type(release) is not int or not delay*tick <= release < 8*tick:
+        raise ValueError("invalid action readiness")
     work = [(a*(tick//3),d*(tick//3),c,b) for a,d,c,b in dual_batches(reply,delay,fold)]
     capacity = 125*rate
     mean = (n*capacity-tick*sum(c*b for _,_,c,b in work))//(tick*size*(hz//2))
@@ -163,7 +165,7 @@ def dual_arcs(reply,delay,scale,rate=1000,size=BYTES,fold=False,hz=60,spread=Fal
         for w in range(8*tick-release,len(profile)):
             sessions = a+w+release-8*tick+int(not spread)
             shifts,b = divmod(sessions,cycle)
-            cap = (w*capacity-tick*(profile[w]+BYTES*(w<span)))//(tick*size)-int(spread)
+            cap = (w*capacity-tick*(profile[w]+max(size,BYTES)*(w<span)))//(tick*size)-int(spread)
             # If room already fits every phase set at the mean bound skip it.
             if cap < mean*((w+release-8*tick+cycle)//cycle):
                 arcs.append(Arc(a,b,cap,shifts,0,w,profile[w]))
