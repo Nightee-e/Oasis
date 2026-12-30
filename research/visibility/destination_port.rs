@@ -270,8 +270,9 @@ fn main() {
     for reverse in [false,true] {
         let dir=if reverse {"minus"} else {"plus"};
         let show=|name:&str,d:usize,mode:Mode|{
-            let path=output.join(format!("{dir}-{name}.bin"));
-            let save=(name=="source" || name=="capped" && d==12).then_some(path.as_path());
+            let path=output.join(if name=="capped" && d==13 {format!("{dir}-explore.bin")}
+                                 else {format!("{dir}-{name}.bin")});
+            let save=(name=="source" || name=="capped" && (d==12 || d==13)).then_some(path.as_path());
             let (s,rounds)=m.simulate(mode,reverse,save);
             println!("{extra},{dir},{name},{d},{},{},{},{},{},{},{},{},{},{rounds}",
                 4*N,s.done,4*N-s.done,s.worst,s.run,s.empty,s.stale,s.peak,s.gap);
@@ -292,5 +293,58 @@ fn main() {
         for threshold in [9,10,11,12,13,14,15,18,63] {
             assert!(show("capped",threshold,Mode::Capped(threshold))<=src.min(dst));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_four_by_four_supports() {
+        // Select or discard the first edge, independently of permutation search.
+        let mut dp=vec![0u16;1<<16];
+        let perms=permutations();
+        let queues=vec![Queue::new();16];
+        for mask in 1usize..=65535 {
+            let i=mask.trailing_zeros() as usize;
+            let conflict=(0xf<<(i/4*4)) | (0x1111<<(i%4));
+            let include=dp[mask & !conflict] | (1<<i);
+            let exclude=dp[mask & (mask-1)];
+            dp[mask]=if include.count_ones()>=exclude.count_ones() {include} else {exclude};
+            let mut list=(0..16).rev().filter(|i|mask & (1<<i)!=0)
+                .map(|i|(Packet{stamp:0,group:i,source:i/4},i)).collect::<Vec<_>>();
+            assert_eq!(pick(&mut list,&perms,Mode::Fill,&queues,0),dp[mask]);
+        }
+    }
+
+    #[test]
+    fn score_cutoffs_and_deadlines() {
+        let perms=permutations();
+        let mut queues=vec![Queue::new();16];
+        let mut list=vec![];
+        for (i,n) in [(0,2),(1,22),(4,1),(5,18)] {
+            let p=Packet{stamp:0,group:i,source:i/4};
+            list.push((p,i));
+            for _ in 0..n {queues[i].push(Reverse(p));}
+        }
+        let eval=|q:&[Queue],age|pick(&mut list.clone(),&perms,Mode::Capped(12),q,age);
+        assert_eq!(eval(&queues,11),0b010010);
+        assert_eq!(eval(&queues,12),0b100001);
+        let extra=queues[0].peek().copied().unwrap();
+        queues[0].push(extra); // Saturation at 20 makes this a tie.
+        assert_eq!(eval(&queues,11),0b100001);
+        let mut q=queues[0].clone();
+        assert!(first(&mut q,62).is_some());
+        assert!(first(&mut q,63).is_none());
+    }
+
+    #[test]
+    fn schedule_sum_and_cyclic_age() {
+        let mut ages=vec![0u8;180];
+        ages[1]=10;
+        ages[89]=72;
+        assert_eq!(totals(&ages),Totals{done:2,worst:0,run:90,empty:1,
+            stale:PERIOD+8872-270,peak:8872,gap:8862});
     }
 }
