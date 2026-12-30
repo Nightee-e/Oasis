@@ -62,7 +62,7 @@ def source():
         yield struct.pack("!i", i) + rng.randbytes(SIZE - 4)
 
 
-def measure(first, case, mode):
+def measure(first, case, mode, consumer=None):
     with ExitStack() as stack:
         def endpoint():
             sock = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
@@ -90,6 +90,10 @@ def measure(first, case, mode):
         next_i, arrival = -WARM, 0
         while True:
             t = now()
+            if consumer is not None:
+                # The consumer only sees validated reads and this clock.
+                # It has no access to the future fault plan or source data.
+                alarm = consumer.poll(t - start, start, now)
             if t >= cutoff:
                 # Keep every planned generation in the denominator, even
                 # after a suspension. A null send is visibly unscheduled.
@@ -112,6 +116,8 @@ def measure(first, case, mode):
             wake = cutoff if next_i == COUNT else start + next_i * STEP
             if pending:
                 wake = min(wake, pending[0][0])
+            if consumer is not None and alarm is not None:
+                wake = min(wake, start + alarm)
             readable = select.select([a, b, dst], [], [], max(0, wake - now()) / 1e9)[0]
             for sock in readable:
                 try:
@@ -132,6 +138,8 @@ def measure(first, case, mode):
                     require(lane is not None and lane[2] is not None, "unexpected copy")
                     lane[3].append([offset, arrival])
                     arrival += 1
+                    if consumer is not None and i >= 0:
+                        consumer.receive(i, stamp - start, data)
                 else:
                     require(peer == src_addr, "unexpected source")
                     path = relays.index(sock)
