@@ -124,7 +124,43 @@ fn take(buf: &[u8], at: &mut usize, width: usize) -> u32 {
     value
 }
 
+// The largest field is 16 bits, starting at bit 0..7. The reference
+// bit loop remains available. A zero-width padding field touches no memory.
+#[inline(always)]
+fn write_field<const FAST: bool>(buf: &mut [u8], at: &mut usize, value: u32, width: usize) {
+    if !FAST {return put(buf,at,value,width)}
+    if width==0 {return}
+    debug_assert!(width<=16 && value<(1<<width));
+    let (i,shift) = (*at/8,*at%8);
+    let v = value<<shift;
+    buf[i] |= v as u8;
+    if shift+width>8 {buf[i+1] |= (v>>8) as u8}
+    if shift+width>16 {buf[i+2] |= (v>>16) as u8}
+    *at += width;
+}
+
+#[inline(always)]
+fn read_field<const FAST: bool>(buf: &[u8], at: &mut usize, width: usize) -> u32 {
+    if !FAST {return take(buf,at,width)}
+    if width==0 {return 0}
+    debug_assert!(width<=16);
+    let (i,shift) = (*at/8,*at%8);
+    let mut v = u32::from(buf[i]);
+    if shift+width>8 {v |= u32::from(buf[i+1])<<8}
+    if shift+width>16 {v |= u32::from(buf[i+2])<<16}
+    *at += width;
+    (v>>shift)&((1<<width)-1)
+}
+
 pub fn pack(f: &Frame, a: Anchor, t: Tier, out: &mut [u8]) -> Result<(),Error> {
+    pack_impl::<false>(f,a,t,out)
+}
+
+pub fn pack_fast(f: &Frame, a: Anchor, t: Tier, out: &mut [u8]) -> Result<(),Error> {
+    pack_impl::<true>(f,a,t,out)
+}
+
+fn pack_impl<const FAST: bool>(f: &Frame, a: Anchor, t: Tier, out: &mut [u8]) -> Result<(),Error> {
     if out.len()!=t.len() {return Err(Error::Length)}
     f.check()?;
     a.check()?;
@@ -144,7 +180,7 @@ pub fn pack(f: &Frame, a: Anchor, t: Tier, out: &mut [u8]) -> Result<(),Error> {
                 cell[k] = ix;
                 let n = ix - a.metres[k]*scale + 32*scale;
                 if !(0..64*scale).contains(&n) {return Err(Error::Rebase)}
-                put(&mut bytes,&mut p,n as u32,14+t.index());
+                write_field::<FAST>(&mut bytes,&mut p,n as u32,14+t.index());
             } else {
                 let n = ix-cell[k]+2*scale;
                 if (x-f64::from(f.parts[0][k])).abs()>2. || !(0..=4*scale).contains(&n) {
@@ -157,7 +193,7 @@ pub fn pack(f: &Frame, a: Anchor, t: Tier, out: &mut [u8]) -> Result<(),Error> {
     // Six base-(4*scale+1) digits need just one more bit collectively.
     for _ in 0..6 {
         let width = 10+t.index();
-        put(&mut bytes,&mut p,(hands & ((1<<width)-1)) as u32,width);
+        write_field::<FAST>(&mut bytes,&mut p,(hands & ((1<<width)-1)) as u32,width);
         hands >>= width;
     }
     debug_assert!(hands<=1);
@@ -168,13 +204,13 @@ pub fn pack(f: &Frame, a: Anchor, t: Tier, out: &mut [u8]) -> Result<(),Error> {
         for j in 1..4 {
             if q[j].abs()>q[biggest].abs() {biggest=j}
         }
-        put(&mut bytes,&mut p,biggest as u32,2);
+        write_field::<FAST>(&mut bytes,&mut p,biggest as u32,2);
         let scale = f64::from(q[biggest].signum())/norm2(q).sqrt();
         for (j,&x) in q.iter().enumerate() {
             if j==biggest {continue}
             let y = f64::from(x)*scale;
             let value = ((y/R+1.)*0.5*((1<<t.bits())-1) as f64).round() as u32;
-            put(&mut bytes,&mut p,value,t.bits());
+            write_field::<FAST>(&mut bytes,&mut p,value,t.bits());
         }
     }
     debug_assert_eq!((p+7)/8,out.len());
@@ -191,6 +227,14 @@ fn centre(ix: i32, scale: i32) -> Result<f32,Error> {
 }
 
 pub fn unpack(data: &[u8], a: Anchor) -> Result<(Tier,Frame),Error> {
+    unpack_impl::<false>(data,a)
+}
+
+pub fn unpack_fast(data: &[u8], a: Anchor) -> Result<(Tier,Frame),Error> {
+    unpack_impl::<true>(data,a)
+}
+
+fn unpack_impl<const FAST: bool>(data: &[u8], a: Anchor) -> Result<(Tier,Frame),Error> {
     let tag = *data.first().ok_or(Error::Length)?;
     let t = TIERS.into_iter().find(|&x| x as u8==(tag&127)).ok_or(Error::Tag)?;
     if data.len()!=t.len() {return Err(Error::Length)}
@@ -205,29 +249,50 @@ pub fn unpack(data: &[u8], a: Anchor) -> Result<(Tier,Frame),Error> {
     let scale = t.bins();
     let mut cell = [0;3];
     for k in 0..3 {
-        let n = take(data,&mut p,14+t.index()) as i32;
+        let n = read_field::<FAST>(data,&mut p,14+t.index()) as i32;
         cell[k] = n+a.metres[k]*scale-32*scale;
         f.parts[0][k] = centre(cell[k],scale)?;
     }
     let width = 10+t.index();
     let mut hands = u128::from(tag>>7) << (6*width);
     for j in 0..6 {
-        hands |= u128::from(take(data,&mut p,width)) << (j*width);
+        hands |= u128::from(read_field::<FAST>(data,&mut p,width)) << (j*width);
     }
     let radix = (4*scale+1) as u128;
-    for j in (0..6).rev() {
-        let ix = cell[j%3]+(hands%radix) as i32-2*scale;
-        hands /= radix;
-        f.parts[1+j/3][j%3] = centre(ix,scale)?;
+    if FAST {
+        let mut digits = [0i32;6];
+        // Split into two groups of three digits first. Even for C each
+        // group fits 37 bits. Only one division needs a 128-bit dividend.
+        let cube = radix*radix*radix;
+        let top = hands/cube;
+        if top>=cube {return unpack_impl::<false>(data,a)}
+        let chunks = [top as u64,(hands-top*cube) as u64];
+        let r = radix as u64;
+        for (d,n) in digits.chunks_exact_mut(3).zip(chunks) {
+            let q = n/r;
+            d[0] = (q/r) as i32;
+            d[1] = (q%r) as i32;
+            d[2] = (n%r) as i32;
+        }
+        for j in (0..6).rev() {
+            let ix = cell[j%3]+digits[j]-2*scale;
+            f.parts[1+j/3][j%3] = centre(ix,scale)?;
+        }
+    } else {
+        for j in (0..6).rev() {
+            let ix = cell[j%3]+(hands%radix) as i32-2*scale;
+            hands /= radix;
+            f.parts[1+j/3][j%3] = centre(ix,scale)?;
+        }
+        if hands!=0 {return Err(Error::Code)}
     }
-    if hands!=0 {return Err(Error::Code)}
     for v in &mut f.parts {
-        let biggest = take(data,&mut p,2) as usize;
+        let biggest = read_field::<FAST>(data,&mut p,2) as usize;
         let mut sum = 0.;
         let m = ((1<<t.bits())-1) as f64;
         for j in 0..4 {
             if biggest==j {continue}
-            let y = R*(2.*f64::from(take(data,&mut p,t.bits()))/m - 1.);
+            let y = R*(2.*f64::from(read_field::<FAST>(data,&mut p,t.bits()))/m - 1.);
             sum += y*y;
             v[3+j] = y as f32;
         }
@@ -236,7 +301,7 @@ pub fn unpack(data: &[u8], a: Anchor) -> Result<(Tier,Frame),Error> {
         v[3+biggest] = (1.-sum).sqrt() as f32;
     }
     let padding = data.len()*8-p;
-    if take(data,&mut p,padding)!=0 {
+    if read_field::<FAST>(data,&mut p,padding)!=0 {
         return Err(Error::Padding)
     }
     f.check()?;
@@ -259,6 +324,40 @@ mod tests {
         let mut b = vec![0;t.len()];
         pack(f,ORIGIN,t,&mut b).unwrap();
         b
+    }
+    #[test]
+    fn fields_all_alignments() {
+        for width in 0..=16 {
+            for bit in 0..8 {
+                let end = (width+bit+7)/8;
+                for v in [0,1,0x5aa5,0xa55a,u32::MAX] {
+                    let x = v & ((1<<width)-1);
+                    let (mut a,mut b) = ([0x31;3],[0x31;3]);
+                    let (mut i,mut j) = (bit,bit);
+                    put(&mut a[..end],&mut i,x,width);
+                    write_field::<true>(&mut b[..end],&mut j,x,width);
+                    assert_eq!((a,i),(b,j));
+                    let (mut i,mut j) = (bit,bit);
+                    assert_eq!(take(&a[..end],&mut i,width),
+                               read_field::<true>(&b[..end],&mut j,width));
+                    assert_eq!((i,j),(bit+width,bit+width));
+                }
+            }
+        }
+    }
+    #[test]
+    fn same_layout_and_single_bit_changes() {
+        for t in TIERS {
+            let mut b = encode(&F,t);
+            let mut fast = vec![0;t.len()];
+            pack_fast(&F,ORIGIN,t,&mut fast).unwrap();
+            assert_eq!(b,fast);
+            for i in 0..8*b.len() {
+                b[i/8] ^= 1<<(i%8);
+                assert_eq!(unpack(&b,ORIGIN),unpack_fast(&b,ORIGIN));
+                b[i/8] ^= 1<<(i%8);
+            }
+        }
     }
     #[test]
     fn exact_clock_and_sign() {

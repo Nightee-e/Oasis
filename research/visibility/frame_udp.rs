@@ -55,7 +55,7 @@ fn nominal(i: usize,hz: usize,phases: &[usize]) -> u64 {
     ((i/GROUPS*100+phases[i%GROUPS])*1_000_000/(hz/10)) as u64
 }
 
-fn write(w: &mut [u8],i: usize,width: usize,frames: &[Frame]) {
+fn write(w: &mut [u8],i: usize,width: usize,frames: &[Frame],fast: bool) {
     w[..4].copy_from_slice(&[b'O',b'F',1,width as u8]);
     w[4..8].copy_from_slice(&1u32.to_le_bytes());
     w[8..12].copy_from_slice(&((i/GROUPS) as u32).to_le_bytes());
@@ -63,7 +63,8 @@ fn write(w: &mut [u8],i: usize,width: usize,frames: &[Frame]) {
         let slot = i%GROUPS*8+j;
         let f = &frames[i*8+j];
         if width==50 {
-            pack(f,origin(slot),Tier::B,part).unwrap();
+            let encoder = if fast {pack_fast} else {pack};
+            encoder(f,origin(slot),Tier::B,part).unwrap();
         } else {
             part[..2].copy_from_slice(&(slot as u16).to_le_bytes());
             part[2..].copy_from_slice(&f.raw());
@@ -71,7 +72,7 @@ fn write(w: &mut [u8],i: usize,width: usize,frames: &[Frame]) {
     }
 }
 
-fn read(w: &[u8],hz: usize,width: usize) -> Option<(usize,[Frame;8])> {
+fn read(w: &[u8],hz: usize,width: usize,fast: bool) -> Option<(usize,[Frame;8])> {
     if w.len()!=PREFIX+width*8 || w[..8]!=[b'O',b'F',1,width as u8,1,0,0,0] {return None}
     let tick = u32::from_le_bytes(w[8..12].try_into().ok()?) as usize;
     let start = PREFIX+usize::from(width==50);
@@ -80,7 +81,8 @@ fn read(w: &[u8],hz: usize,width: usize) -> Option<(usize,[Frame;8])> {
     let mut result = [Frame {seq:0,micros:0,parts:[[0.;7];3]};8];
     for (j,part) in w[PREFIX..].chunks_exact(width).enumerate() {
         result[j] = if width==50 {
-            let (Tier::B,f) = unpack(part,origin(slot+j)).ok()? else {return None};
+            let decoder = if fast {unpack_fast} else {unpack};
+            let (Tier::B,f) = decoder(part,origin(slot+j)).ok()? else {return None};
             f
         } else {
             if part[..2]!=((slot+j) as u16).to_le_bytes() {return None}
@@ -90,7 +92,7 @@ fn read(w: &[u8],hz: usize,width: usize) -> Option<(usize,[Frame;8])> {
     Some((tick*GROUPS+slot/8,result))
 }
 
-fn measure(hz: usize,width: usize,output: File,plan: u8) {
+fn measure(hz: usize,width: usize,output: File,plan: u8,fast: bool) {
     let bins = phases(hz,plan);
     let count = GROUPS*hz;
     let frames: Vec<_> = (0..hz*N).map(|i|sample(i,hz)).collect();
@@ -122,7 +124,7 @@ fn measure(hz: usize,width: usize,output: File,plan: u8) {
                     Err(e) if matches!(e.kind(),ErrorKind::WouldBlock|ErrorKind::TimedOut) => continue,
                     Err(e) => panic!("{e}"),
                 };
-                let Some((i,decoded)) = read(&buffer[..n],hz,width) else {bad+=1;continue};
+                let Some((i,decoded)) = read(&buffer[..n],hz,width,fast) else {bad+=1;continue};
                 let at = stamp();
                 if seen[i]!=0 {duplicate+=1;continue}
                 for (j,f) in decoded.iter().enumerate() {
@@ -153,7 +155,7 @@ fn measure(hz: usize,width: usize,output: File,plan: u8) {
                     }
                     prev = Some(target);
                 }
-                write(w,i,width,&frames);
+                write(w,i,width,&frames,fast);
                 pair[0]=stamp();
                 match sender.send(w) {
                     Ok(n) => {pair[1]=stamp();assert_eq!(n,w.len())}
@@ -174,14 +176,16 @@ fn measure(hz: usize,width: usize,output: File,plan: u8) {
 }
 
 fn main() {
-    let args: Vec<_> = std::env::args_os().collect();
+    let mut args: Vec<_> = std::env::args_os().collect();
+    let fast = args.len()>=5 && args.last().unwrap()=="fast";
+    if fast {args.pop();}
     assert!(args.len()==4 || (args.len()==5 && (args[4]=="adaptive" || args[4]=="low")),
-            "arguments: 60|90 50|102 new_output_file [adaptive|low]");
+            "arguments: 60|90 50|102 new_output_file [adaptive|low] [fast]");
     let hz = args[1].to_str().unwrap().parse().unwrap();
     let width = args[2].to_str().unwrap().parse().unwrap();
     assert!(matches!(hz,60|90) && matches!(width,50|102));
     let plan = if args.len()==4 {0} else if args[4]=="adaptive" {1} else {2};
-    measure(hz,width,File::create_new(&args[3]).unwrap(),plan)
+    measure(hz,width,File::create_new(&args[3]).unwrap(),plan,fast)
 }
 
 #[cfg(test)]
@@ -193,14 +197,14 @@ mod tests {
             for width in [50,102] {
                 let mut w = vec![0;PREFIX+8*width];
                 let f: Vec<_> = (0..8).map(|k|sample(k,hz)).collect();
-                write(&mut w,0,width,&f);
-                let (group,got) = read(&w,hz,width).unwrap();
+                write(&mut w,0,width,&f,false);
+                let (group,got) = read(&w,hz,width,true).unwrap();
                 assert_eq!(group,0);
                 assert_eq!(got[7].seq,f[7].seq);
-                assert!(read(&w[..w.len()-1],hz,width).is_none());
+                assert!(read(&w[..w.len()-1],hz,width,false).is_none());
                 let slot = PREFIX+width+usize::from(width==50);
                 w[slot]=9;
-                assert!(read(&w,hz,width).is_none());
+                assert!(read(&w,hz,width,true).is_none());
                 let bins = phases(hz,u8::from(width==50));
                 for k in 0..hz*GROUPS {
                     let t=nominal(k,hz,&bins);
