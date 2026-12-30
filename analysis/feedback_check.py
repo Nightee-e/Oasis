@@ -18,6 +18,10 @@ TRUTH = (0, 1, 1, 100, 33, 33, 34, 33, 33, 34, 33, 33)
 def check(record):
     # In the role control K, the same ten upgraded budgets move to ordinary leaves.
     spec = CASES["j" if record["case"] == "k" else record["case"]]
+    check_fields(record, spec)
+
+
+def check_fields(record, spec):
     k, _, _, ms = spec
     assert tuple(record[key] for key in ("friends", "Bps", "relay_Bps", "period_ms")) == spec
     assert 0 <= record["accepted"] <= record["accepted"] + record["rate_limited"] <= record["planned"] == 600000//ms
@@ -79,6 +83,10 @@ def checked_pairs(row):
     assert row["case"] in ("b", "j", "k")
     assert row["boost_leaves"] == (row["case"] == "k")
     assert 90*row["Bps"] + 10*row["relay_Bps"] == 100*32768
+    return check_masks(row)
+
+
+def check_masks(row):
     assert len(row["masks"]) == 12
     contributions, observations = [[] for _ in range(100)], [[] for _ in range(100)]
     distinct_pairs = 0
@@ -190,6 +198,42 @@ def check_phases(rows):
               "above 125 ms from call", sum(d > 125000000 for d in delays))
 
 
+def check_split(rows):
+    orders = ("ABDC", "BCAD", "CDBA", "DACB")
+    assert [(r["trial"], r["case"]) for r in rows] == [
+        (t, case) for t, order in enumerate(orders, 1) for case in order]
+    print("trial layout counted received complete minPairWindows uncoveredPairs "
+          "minFresh% rootGated% rootRetry% slot10Gated%")
+    for r in rows:
+        key = r["case"]
+        split = key in "BD"
+        assert r["boost_leaves"] == (key in "CD")
+        assert r["root"] == 0 and r["leaders"] == [10 if split else 0] + list(range(1, 10))
+        check_fields(r, (4, 28672, 69632 if key in "CD" else 28672, 40))
+        _, _, pairs = check_masks(r)
+        waits = r["elapsed_gated_retry_ns"]
+        assert len(waits) == 100 and len(r["root_down"]) == 12
+        for dt, gate, lag in waits:
+            assert dt > 0 and min(gate, lag) >= 0 and gate+lag <= dt
+        rows_seen = r["windows_m_c_truth_seen"]
+        complete = 0
+        for w, (local, remote, late, missing, skipped) in enumerate(r["root_down"]):
+            assert min(local, remote, late, missing, skipped) >= 0
+            assert local <= int(not split) and remote + late + missing <= 9 + int(split)
+            assert local + remote + late + missing + skipped == 10
+            m, _, _, seen = rows_seen[w]
+            dst = int(r["masks"][w][1], 16)
+            groups = {i % 10 for i in range(100) if dst >> i & 1}
+            assert len(groups) <= local + remote
+            if not split and 0 in groups:
+                assert local == 1
+            complete += m == 100 - {2: 1, 3: 10}.get(w, 0) and seen == 100
+        fresh = min(o[1] for o in r["observations_frames_fresh_us_p95_us"])/50000
+        print(r["trial"], key, sum(v[0] for v in rows_seen), sum(v[3] for v in rows_seen),
+              complete, min(pairs), pairs.count(0), fresh,
+              *(round(100*waits[i][j]/waits[i][0], 3) for i, j in ((0, 1), (0, 2), (10, 1))))
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Run without -O; checks require assertions")
@@ -206,3 +250,5 @@ if __name__ == "__main__":
     compare_layouts([json.loads(line) for line in layouts.read_text(encoding="utf-8").splitlines()])
     phases = source.with_name("phase-windows.jsonl")
     check_phases([json.loads(line) for line in phases.read_text(encoding="utf-8").splitlines()])
+    split = source.with_name("split-observations.jsonl")
+    check_split([json.loads(line) for line in split.read_text(encoding="utf-8").splitlines()])
