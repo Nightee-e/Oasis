@@ -4,6 +4,8 @@
 
 这里把 100 亿台设备同时在线作为最坏规模，用每台代表一个参与者做算例。设备、账号和自然人可能不一一对应。以下是 [Windows 与 Mac 的交叉论证](https://github.com/Nightee-e/Oasis/issues/2)，没有运行百亿台设备。演唱会是压力场景，人数、时限和数据格式都是可替换的假设，玩法尚未决定。
 
+设备性能和网络不同时，见[自用、贡献与共享链路的联合模型](heterogeneous-room.md)及[异构转发和故障恢复条件](../research/visibility/role-capacity.md)。其中让内部节点也作为参与者，单独计算与下文第 6 节不同的树布局。
+
 后续[100 节点共享出口实验](feedback.md)检验了好友动作与公共反馈的争用。总带宽相同时，仅改变高带宽设备所在的位置，就出现了整组连续 12 轮未被计入的情况。另见[最差个人的可识别范围](../research/visibility/feedback.md)和[复用出口时的条件最小速率](../research/visibility/deadlines.md)。
 
 ## 1. 哪些事实必须共享

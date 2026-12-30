@@ -6,10 +6,12 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 
 先读[数学与工程边界](analysis/single-room.md)。以同一场演出为例，区分双向互动、公共舞台、群体反馈与指定找人，列出可复用的研究和工程基线。百亿是目标规模，现有结果包括条件推导、小图验证及本机实验。
 
+- [从两台到百亿台，设备能贡献多少，网络能交付多少](analysis/heterogeneous-room.md)
+- [异构转发的精确容量、整区失效与角色接替](research/visibility/role-capacity.md)
 - [双向名额、轮换与物理链路反例](research/visibility/concert.md)
 - [公平分配与持续热点容量](research/visibility/README.md)
 - [联络路径、刷新间隔与故障反例](analysis/windows-notes.md)
-- [100 个 Core 节点共享出口的 39 次实测](analysis/feedback.md)
+- [100 个 Core 节点共享出口的 39 次实测](analysis/feedback.md) · [Mac 对逐窗遗漏的独立复算](research/visibility/audit-roles.md)
 - [从公开计数能推断哪些个人体验](research/visibility/feedback.md) · [单出口的发送截止期](research/visibility/deadlines.md)
 
 ## 文件交换
