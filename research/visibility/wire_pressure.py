@@ -175,7 +175,7 @@ def summarize(path):
                 print()
 
 
-def sweep(root):
+def sweep(root,plan=2):
     from math import gcd
     data = traces(root,"ninety",90,1000000,True)
     out = csv.writer(sys.stdout,lineterminator="\n")
@@ -184,7 +184,7 @@ def sweep(root):
         if gcd(stride,144)!=1:
             continue
         for side in (0,1):
-            result = scenario([r[side] for r in data],90,2,"shift",-1,stride)
+            result = scenario([r[side] for r in data],90,plan,"shift",-1,stride)
             out.writerow((stride,side,*result))
 
 

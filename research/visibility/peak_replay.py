@@ -19,6 +19,9 @@ FIELDS = ("trial hz adaptive charge n failed bad duplicate received by_call by_p
 @lru_cache(None)
 def pattern(hz,plan=1):
     data = a["records"](hz) if plan==1 else run_path(str(HERE/"low_peak.py"))["records"]()
+    if plan==3:
+        check(hz==90,"window plan is only available at 90 Hz")
+        data = [run_path(str(HERE/"window_floor.py"))["stored"]()]
     row, = (r for r in data if r[2]==K and r[0]==hz)
     a["verify"](*row)
     _,price,k,first,counts,slots = row
@@ -58,9 +61,12 @@ def opportunities(hz,adaptive):
     return price,out
 
 
-def replay(folder,r):
+def replay(folder,r,service=None):
     trial,hz,adaptive = (r[k] for k in FIELDS[:3])
-    price,table = opportunities(hz,adaptive)
+    if service is not None:
+        check(hz==90 and adaptive==2 and service in (2,3),"incompatible plan")
+        check(pattern(hz,adaptive)[2]==pattern(hz,service)[2],"changed sampling")
+    price,table = opportunities(hz,adaptive if service is None else service)
     n = len(table)
     raw = (folder/f"{trial}-{hz}-{adaptive}.bin").read_bytes()
     check(len(raw)==n*24 and r["width"]==50,"trace")
