@@ -33,10 +33,26 @@ fn sample(k: usize,hz: usize) -> Frame {
            ]}
 }
 
-fn nominal(i: usize,hz: usize) -> u64 {
-    let (tick,group) = (i/GROUPS,i%GROUPS);
-    let bin = (group/25)*2+usize::from(group%25>=12);
-    ((tick*100+bin)*1_000_000/(hz/10)) as u64
+fn phases(hz: usize, plan: u8) -> Vec<usize> {
+    if plan==0 {
+        return (0..GROUPS).map(|g|2*(g/25)+usize::from(g%25>=12)).collect();
+    }
+    let text = if plan==2 {include_str!("low-slots.csv")} else if hz==60 {include_str!("adaptive-60.csv")} else {include_str!("adaptive-90.csv")};
+    let mut bins = Vec::with_capacity(GROUPS);
+    let prefix = format!("{hz},");
+    let line = text.lines().find(|row|row.starts_with(&prefix) && row.split(',').nth(2)==Some("1250")).unwrap();
+    let sample = line.split(',').nth(4).unwrap();
+    assert_eq!(sample.len(),200);
+    for t in 0..100 {
+        let n = usize::from_str_radix(&sample[2*t..2*t+2],16).unwrap();
+        bins.extend(std::iter::repeat(t).take(n));
+    }
+    assert_eq!(bins.len(),GROUPS);
+    bins
+}
+
+fn nominal(i: usize,hz: usize,phases: &[usize]) -> u64 {
+    ((i/GROUPS*100+phases[i%GROUPS])*1_000_000/(hz/10)) as u64
 }
 
 fn write(w: &mut [u8],i: usize,width: usize,frames: &[Frame]) {
@@ -74,7 +90,8 @@ fn read(w: &[u8],hz: usize,width: usize) -> Option<(usize,[Frame;8])> {
     Some((tick*GROUPS+slot/8,result))
 }
 
-fn measure(hz: usize,width: usize,output: File) {
+fn measure(hz: usize,width: usize,output: File,plan: u8) {
+    let bins = phases(hz,plan);
     let count = GROUPS*hz;
     let frames: Vec<_> = (0..hz*N).map(|i|sample(i,hz)).collect();
     for f in &frames {f.check().unwrap()}
@@ -128,7 +145,7 @@ fn measure(hz: usize,width: usize,output: File) {
             let w = &mut bytes[..PREFIX+width*8];
             let mut prev = None;
             for (i,pair) in calls.iter_mut().enumerate() {
-                let target = nominal(i,hz);
+                let target = nominal(i,hz,&bins);
                 if prev!=Some(target) {
                     let wait = base+Duration::from_nanos(target);
                     while let Some(d) = wait.checked_duration_since(Instant::now()) {
@@ -158,11 +175,13 @@ fn measure(hz: usize,width: usize,output: File) {
 
 fn main() {
     let args: Vec<_> = std::env::args_os().collect();
-    assert_eq!(args.len(),4,"arguments: 60|90 50|102 new_output_file");
+    assert!(args.len()==4 || (args.len()==5 && (args[4]=="adaptive" || args[4]=="low")),
+            "arguments: 60|90 50|102 new_output_file [adaptive|low]");
     let hz = args[1].to_str().unwrap().parse().unwrap();
     let width = args[2].to_str().unwrap().parse().unwrap();
     assert!(matches!(hz,60|90) && matches!(width,50|102));
-    measure(hz,width,File::create_new(&args[3]).unwrap())
+    let plan = if args.len()==4 {0} else if args[4]=="adaptive" {1} else {2};
+    measure(hz,width,File::create_new(&args[3]).unwrap(),plan)
 }
 
 #[cfg(test)]
@@ -182,10 +201,11 @@ mod tests {
                 let slot = PREFIX+width+usize::from(width==50);
                 w[slot]=9;
                 assert!(read(&w,hz,width).is_none());
+                let bins = phases(hz,u8::from(width==50));
                 for k in 0..hz*GROUPS {
-                    let t=nominal(k,hz);
+                    let t=nominal(k,hz,&bins);
                     assert!(t<1_000_000_000);
-                    if k!=0 {assert!(t>=nominal(k-1,hz))}
+                    if k!=0 {assert!(t>=nominal(k-1,hz,&bins))}
                 }
             }
         }

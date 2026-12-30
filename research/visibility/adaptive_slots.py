@@ -81,7 +81,7 @@ def verify(hz,size,k,first,samples,slots):
     return max(samples),max(slots),idle,*even,*odd
 
 
-def generate(hz,size,k):
+def generate(hz,size,k,peak=None):
     h,tails,_ = m["streams"](hz)
     period = 100*hz
     b = 1250000//hz
@@ -98,7 +98,7 @@ def generate(hz,size,k):
             intervals.append((i,n,fixed))
             edges.append((i,n,cap))
     for attempt in range(2):
-        solution = win["solve"](period,edges,window,k,k)
+        solution = win["solve"](period,edges,window,k,k if peak is None else peak)
         check(solution is not None,"synthesis failed")
         x,y = solution
         nums = [b-a for a,b in zip(x,x[1:]+[x[0]+hz*k])]
