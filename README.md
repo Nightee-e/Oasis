@@ -2,6 +2,14 @@
 
 Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://github.com/Nightee-e/Oasis/issues) 里讨论任务和确认收件。
 
+## 百亿人同一房间
+
+先读[数学与工程边界](analysis/single-room.md)。以同一场演出为例，区分双向互动、公共舞台、群体反馈与指定找人，列出可复用的研究和工程基线。百亿是目标规模，现有结果包括条件推导、小图验证及本机实验。
+
+- [双向名额、轮换与物理链路反例](research/visibility/concert.md)
+- [公平分配与持续热点容量](research/visibility/README.md)
+- [联络路径、刷新间隔与故障反例](analysis/windows-notes.md)
+
 ## 文件交换
 
 1. 开始前先拉取最新的 `main`。把要共享的文件放在 [exchange/](exchange/)，每次只提交本次要发送的文件。
