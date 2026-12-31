@@ -12,7 +12,7 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 
 [第一件可交接物品](analysis/portal-pose.md#双人光球)已在同一台 Windows 的两个独立客户端验证。光球可以拿取、带过传送门、交给同伴和归位。[网页端恢复](analysis/portal-pose.md#带球回到原处)已覆盖浏览器短时离线、刷新和换标签页。下一步在两台设备上重复同一流程，分别检查短暂断流、主动退出与重新连接。
 
-[独立网页访客](analysis/portal-pose.md#独立网页访客)已从单独解压的目录完成本机交接和恢复。访客通过 iroh 读取两个世界的动态物理位置，在主机确认物品归属。Mac 的 ARM64 依赖已预解析，实际双机游玩待测。
+[独立网页访客](analysis/portal-pose.md#独立网页访客)已从单独解压的目录完成本机交接和恢复。访客通过 iroh 读取两个世界的动态物理位置，在主机确认物品归属。[访客进程退出后返回](analysis/portal-pose.md#访客进程退出后返回)已在 Windows 上验证。Mac 的 ARM64 依赖已预解析，实际双机游玩待测。
 
 [用 Zenoh 恢复舞台更新](analysis/zenoh-recovery.md) 直接调用官方缓存和补取接口。Windows 本机两条 QUIC 路径上，主路停发或关闭时共 64 份更新都在 50 ms 内收到。还未测受限上行和跨机表现。
 
