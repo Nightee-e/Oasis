@@ -22,6 +22,8 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 
 [两边分别建档和配对](analysis/portal-pose.md#两边分别建档和配对)已用两份独立目录在 Windows 上验证。网页端使用单独构建的 Core。玩家持球断线后，通过新邀请从原位置继续传球。Mac 原生构建和跨网独立托管待实测。
 
+[双人展厅](analysis/portal-pose.md#双人展厅)允许两人各换一件静态 GLB 作品。已在一台 Windows 上验证隔门看展、换展、撤展、恢复、带球穿门和交接。两台设备、头显和第三方创作者试用仍待验证。
+
 [用 Zenoh 恢复舞台更新](analysis/zenoh-recovery.md) 直接调用官方缓存和补取接口。Windows 本机两条 QUIC 路径上，主路停发或关闭时共 64 份更新都在 50 ms 内收到。还未测受限上行和跨机表现。
 
 [12 月 31 日双机验收](analysis/lan-31.md) 已于 11:55 结束。两端完成双向 UDP 与 QUIC、世界状态故障恢复、单路与双路停发、限速及采样时序对照。两个世界均在 Windows 托管。
