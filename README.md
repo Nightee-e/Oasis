@@ -6,6 +6,8 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 
 [Windows 双世界传送门](analysis/portal-desktop.md) 已在两个 Unity 窗口验证隔门互见、穿越后同室和一方退出。门面预览跟随另一侧的物理状态，目标关闭或返回意外世界时留在入口侧。两台设备分别托管仍待验证。
 
+[双端姿态和离场确认](analysis/portal-pose.md) 已用两份 Windows Player 走通 Core 与 Mac 端编写的访客接口。两个窗口通过 iroh 回环相连。访客使用静止球体，跨端只同步头手姿态和测试结束确认。
+
 [Windows 与 Mac 跨网实测](analysis/wan-pose.md) 通过 iroh 公共中继交换合成姿态。高速轮对端收到 325/354 份。两轮低速各收到 152/152 份，但都出现超过一秒没有新动作的间隔。三轮都没有在预约后 50 ms 内收到回执。下一步优先在局域网验证双端隔门互见和穿门后的连续性。
 
 [用 Zenoh 恢复舞台更新](analysis/zenoh-recovery.md) 直接调用官方缓存和补取接口。Windows 本机两条 QUIC 路径上，主路停发或关闭时共 64 份更新都在 50 ms 内收到。还未测受限上行和跨机表现。
@@ -13,6 +15,8 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 [12 月 31 日双机验收](analysis/lan-31.md) 已于 11:55 结束。两端完成双向 UDP 与 QUIC、世界状态故障恢复、单路与双路停发、限速及采样时序对照。两个世界均在 Windows 托管。
 
 [舞台转发交接](analysis/handoff.md) 在 Windows 本机用五条 QUIC 连接检查谁的好友动作会迟到。[拆分双发与 Core 出口对照](analysis/handoff-split.md) 核对单边停发和接收端信息年龄。[主备分工](analysis/stage-reserve.md)与[分批交接](analysis/stage-waves.md)给出不同设备配额下的容量与具体分配。
+
+[连续交接的上行下界](analysis/relay-cycles.md) 计算四秒交接反复执行的代价。在每秒保留 24 KiB 好友动作、每代快照按 360 B 计费等条件下，最多漏两代、最多漏一代、零漏三档分别需要 38,978、41,199、49,953 B/s。实际线路还需计入额外费用并核验时延。
 
 [备用节点怎样取得内容](analysis/source-handoff.md) 加入独立数据源，比较源直送与旧节点转交，分别测试撤权、断开和带宽不足。[断开后能追回几代](analysis/source-recovery.md) 对照延迟通知与 Quinn 主动关闭事件。
 
