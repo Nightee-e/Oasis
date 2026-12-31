@@ -35,7 +35,28 @@
 
 **重排后，48 对中有 38 对的最长间隔缩短，34 对收到更多及时的必选动作。** Windows 部分许可中有 9 对间隔缩短，最差一次却增加了 437.858 ms。该对还少了 81792 批及时必选，足以令整行合计减少 60689 批。两台主机的部分许可持续达标组次合计均下降。没有删去长停顿，也未用总收件替代持续达标。
 
-Mac 两种排法均无入口损失。以全额许可为例，放行后到发送前过期的必选动作从 1720 减少到 248，错过放行从 76 减到 46，最终解码晚从 487 增至 528。三项合计解释及时数多出的 1461 批。入口侧的重新分工可能影响同机的其他线程，这组计数不能证明是何种调度原因造成变化。
+Mac 两种排法均无入口损失。以全额许可为例，入口及时但错过放行的必选批（`missed_gate`）从 1720 减到 248，放行后到发送前过期的批（`skipped`）从 76 减到 46，最终解码晚从 487 增至 528。三项合计解释及时数多出的 1461 批。前两项的归类可查 [Rust 放行与调用判据](../research/visibility/serial_udp.rs)和[结果列顺序](../research/visibility/nested_udp.rs)。同机线程互相影响，计数不能证明具体调度原因。
+
+## 同一批更新，哪些由迟到变为及时
+
+[逐阶段区间](stages-ingress.csv) · [计算](stage_bounds.py) · [四个身份的穷举与列名复核](test_stage_bounds.py)
+
+两臂按同一组、同一代匹配必选输入。`gain8` 是原序未及时而重排及时的批数，`drop8` 则是原序及时而重排未及时的批数。下表最后一列只计前者中原序在入口损失的部分，减去后者中重排在入口损失的部分。入口损失含缺失及赶不上预约的输入。
+
+| 主机与许可 | 新增及时 | 新失去及时 | 净增 | 其中入口损失相关的净增范围 |
+|---|---:|---:|---:|---:|
+| Windows 全额 | 267020 | 163920 | +103100 | +69719 至 +118452 |
+| Windows 部分 | 275328 | 336017 | −60689 | −81129 至 −37684 |
+| Mac 全额 | 2283 | 822 | +1461 | 0 |
+| Mac 部分 | 2541 | 1155 | +1386 | 0 |
+
+在 Windows 部分许可这 12 对里，至少 300753 批原本及时、重排后在入口就错过。反过来最多有 263069 批原先在入口错过、重排后及时。即使把所有未知配对作最有利的解释，两者之差也至少为 37684 批。这个结论针对观测到的两段轨迹，不代表重排必然引起迟到。
+
+在每对试验中，原序有 $F$ 个未及时身份，其中某阶段有 $u$ 个。重排后原序未及时身份中的 $G$ 个变为及时。二者的交集大小 $x$ 满足
+
+$$\max(0,G-(F-u))\le x\le\min(G,u).$$
+
+交换两臂，对新失去及时的批做同样计算。两个方向的身份集合不相交。只给定各阶段总数与及时状态改变数时，可以独立选择这两组身份，再任意匹配两边都未及时的剩余身份，因此上下端点都能实现。对每对分别相减取界，再跨试验相加。不同阶段的极值不一定能同时取得，不能相加当作总变化，也不能把阶段总数之差当成逐身份的转移数。
 
 ## 入口还在处理，为什么一个组能停将近八百毫秒
 
@@ -62,6 +83,8 @@ python -IB research/visibility/ingress_order.py --plan kept original > launches/
 python -IB research/visibility/ingress_order.py --plan kept early > launches/early.csv
 python -B analysis/test_ingress_bound.py
 python -B analysis/test_progress_pairs.py
+python -B analysis/test_stage_bounds.py
+python -B analysis/stage_bounds.py analysis/ingress-full-windows.csv analysis/ingress-full-mac.csv analysis/ingress-access-windows.csv analysis/ingress-access-mac.csv
 python -B analysis/ingress_queue.py kept launches/early.csv
 python -IB research/visibility/ingress_wait.py --case175 kept
 python -B analysis/progress_pairs.py --kept kept analysis/ingress-full-windows.csv analysis/ingress-access-windows.csv analysis/ingress-full-mac.csv analysis/ingress-access-mac.csv
