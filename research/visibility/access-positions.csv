@@ -1,0 +1,5 @@
+gate,table,active,common,changed,only,usable_common,usable_only,common_coverage,only_coverage,overlap,covered
+early,repaired,1048,976,36,72,912,36,716,36,24,728
+early,fair,1048,976,36,72,912,40,724,40,16,748
+original,repaired,900,844,8,56,772,28,664,28,4,688
+original,fair,900,844,8,56,772,28,664,28,12,680
