@@ -3,6 +3,8 @@
 use super::*;
 #[path = "fair_udp.rs"]
 pub(crate) mod fair_udp;
+#[path = "progress_udp.rs"]
+pub(crate) mod progress_udp;
 #[allow(dead_code)]
 #[path = "nested_calendar.rs"]
 mod nested_calendar;

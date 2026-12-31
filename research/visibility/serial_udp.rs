@@ -65,6 +65,7 @@ enum Mode<'a> {
     Loss,
     Nested,
     Guard(&'a [u64], bool),
+    Progress(&'a [u64], bool),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -146,6 +147,11 @@ fn measure(
     policy: Policy,
     mode: Mode<'_>,
 ) -> Capture {
+    let (mode, progress) = match mode {
+        Mode::Progress(limits, on) => (Mode::Guard(limits, true), Some(on)),
+        _ => (mode, None),
+    };
+    let record_pack = progress == Some(true);
     let grace = if matches!(
         mode,
         Mode::Grace(true) | Mode::Loss | Mode::Nested | Mode::Guard(..)
@@ -182,6 +188,7 @@ fn measure(
             });
             let mut failed = 0;
             let mut bytes = [0; 412];
+            let mut packed = Vec::with_capacity(if record_pack { ALL / 2 } else { 0 });
             assert!(clock() < udp::tick(0) - 9 * TICK);
             for c in 0..FRAMES {
                 let raw = &frames[c * K * 8..(c + 1) * K * 8];
@@ -190,6 +197,9 @@ fn measure(
                     wait(udp::tick(nominal) - 9 * TICK);
                     frame_udp::write(&mut bytes, g, 50, raw, true);
                     bytes[8..12].copy_from_slice(&(c as u32).to_le_bytes());
+                    if record_pack {
+                        packed.push(clock());
+                    }
                     match tx.send(&bytes) {
                         Ok(n) => assert_eq!(n, bytes.len()),
                         Err(_) => failed += 1,
@@ -198,7 +208,7 @@ fn measure(
             }
             done.store(true, Ordering::Release);
             let seen = reader.join().unwrap();
-            (failed, seen.iter().filter(|&&x| x != 0).count())
+            (failed, seen.iter().filter(|&&x| x != 0).count(), packed)
         })
     };
 
@@ -389,6 +399,13 @@ fn measure(
             }
             impact.push(risks);
             impact.extend(counters);
+            if progress.is_some() {
+                impact.extend([failed, missing]);
+                impact.extend(nested_udp::progress_udp::detail(
+                    jobs, limits, &fate, &ready, &stamps,
+                    sources.each_ref().map(|v| v.2.as_slice()), &sinks,
+                ));
+            }
         }
         return Capture {
             fate,
