@@ -74,9 +74,18 @@ class Receipts(unittest.TestCase):
     def test_bounded_queue(self):
         original = [r for r in rows("shaped-governor-windows") if r["load"]=="mixed"]
         capped = rows("shaped-queue-windows")
+        self.check_queue(original,capped)
+
+    def test_standard_lock(self):
+        data = rows("shaped-standard-windows")
+        self.check_isolated([r for r in data if r["load"]!="queue"])
+        self.check_queue([r for r in data if r["load"]=="mixed"],
+                         [r for r in data if r["load"]=="queue"])
+
+    def check_queue(self,original,capped):
         self.assertEqual(len(capped),8)
         for before,r in zip(original,capped,strict=True):
-            for key in ("scope","load","kib","cut","mode","endpoint","segment","attempted"):
+            for key in ("scope","kib","cut","mode","endpoint","segment","attempted"):
                 self.assertEqual(before[key],r[key])
             peer = next(p for p in capped if p["segment"]==r["segment"]
                         and p["endpoint"]!=r["endpoint"])
