@@ -17,9 +17,9 @@ TICK = 25_000_000
 CUTS = [g*TICK for g in (80,88,96)]
 
 
-def plan(via, g):
+def plan(via, g, exclusive=False):
     """Build the two routes independently of the Rust masks. Deduplicate local hops."""
-    if g < 80 or g >= 96:
+    if g < 80 or g >= 96 or exclusive:
         paths = [(S,A if g < 80 else B,C)] * 2
     else:
         paths = [(S,A,C),(S,A,B,C) if via else (S,B,C)]
@@ -40,6 +40,15 @@ def policy(fault, e, sender, ns):
 def directions(r,d):
     ends = r["ends"]
     source, dest = (S,C) if d==0 else (C,S)
+    change = r.get("change","Fixed")
+    notice = r.get("observed",[0,0])[d]
+    previous = None
+    if change.startswith("Notice"):
+        tick = int(change.split("(")[1].split(",")[0])
+        check(tick in (88,89,92) and tick*TICK<=notice<=r["generated"][tick][d],"notice clock")
+    remote = change in ("Peer","Repair")
+    if remote:
+        check(CUTS[1]<=notice<CUTS[2],"remote close")
     attempts = {(e,i):(ns,kind) for e,side,i,ns,kind in r["attempts"] if side==d}
     check(len(attempts)==sum(side==d for _,side,_,_,_ in r["attempts"]), "duplicate dispatch")
     seen = {}
@@ -62,7 +71,42 @@ def directions(r,d):
         generated = pair[d]
         check(generated >= g*TICK, "source clock")
         arrivals[source,g] = [generated]
-        for e,i in plan(r["via"],g):
+        hops = plan(r["via"],g,change=="Exclusive")
+        if notice and (80 if remote else 88)<=g<96:
+            upstream = arrivals[B if d else S,g]
+            direct = (1,2*g)
+            backup = attempts.get(direct)
+            if backup:
+                check(backup[0]>=notice,"standby sent before notice")
+            if remote:
+                old = attempts.get((2 if d else 0,2*g))
+                promoted = bool(backup and not old)
+                if backup and old:
+                    check(change=="Repair" and previous is None and backup[0]<(g+2)*TICK,
+                          "expired or repeated repair")
+                    check(upstream and min(upstream)<=notice, "uncached content")
+                    check(not any((2 if d else 0,2*k) in attempts for k in range(g+1,96)),
+                          "repaired an older generation")
+                    hops.add(direct)
+                    delivery = min(arrivals[dest,g],default=None)
+                    previous = dict(generation=g,replay=True,ready=True,
+                                    already_seen=delivery is not None and delivery<=notice,
+                                    timely=delivery is not None and delivery<=generated+2*TICK)
+                check(promoted or not upstream or min(upstream)<notice,"ignored remote close")
+            else:
+                promoted = g>=tick
+                if g+1==tick:
+                    ready = bool(upstream and min(upstream)<=notice)
+                    sent = bool(backup)
+                    if sent:
+                        check(ready and "true" in change and backup[0]<(g+2)*TICK,"invalid repair")
+                        hops.add(direct)
+                    previous = dict(ready=ready, replay=sent,
+                                    timely=bool(arrivals[dest,g] and min(arrivals[dest,g])<=generated+2*TICK))
+            if promoted:
+                hops -= {(0,2*g),(2,2*g)}
+                hops.add(direct)
+        for e,i in hops:
             sender = LINKS[e][d]
             upstream = arrivals[sender,g]
             if not upstream:
@@ -72,7 +116,10 @@ def directions(r,d):
             check((e,i) in attempts, "missing dispatch decision")
             ns,kind = attempts.pop((e,i))
             check(ns>=min(upstream), "forwarded before upstream receipt")
-            check(kind==policy(r["fault"],e,sender,ns), "grant or closure")
+            expected = policy(r["fault"],e,sender,ns)
+            # A one-sided close can leave a peer able to enqueue before it learns.
+            check(kind==expected or remote and expected=="closed" and kind=="queued",
+                  "grant or closure")
             counts[kind] += 1
         k = bisect_right(CUTS, g*TICK)
         if arrivals[dest,g]:
@@ -90,7 +137,10 @@ def directions(r,d):
     peak = None
     if elapsed[0] is not None and elapsed[0] < TICK and elapsed[-1] is not None:
         peak = age([10**9 if t is None else (t+999)//1000 for t in elapsed])
-    return dict(hops=counts, missing=missing, late=late, age_us=peak)
+    data = dict(hops=counts, missing=missing, late=late, age_us=peak)
+    if notice:
+        data.update(notice_us=(notice-CUTS[1]+999)//1000,previous=previous)
+    return data
 
 
 def slots():
@@ -124,8 +174,11 @@ def summary(r):
                 k = bisect_right(CUTS,t)
                 wait[k] = max(wait[k],(u-t+999)//1000)
         wire.append(dict(sent_B=costs, wait_us=wait, sent400_B=window(sorted(sent),400_000_000)))
-    return dict(via=r["via"],fault=r["fault"],kib=[r["kib"][h] for h in (S,A,B,C)],
+    data = dict(via=r["via"],fault=r["fault"],kib=[r["kib"][h] for h in (S,A,B,C)],
                 stage=stage,pose_late=poses,wire=wire)
+    if r.get("change","Fixed")!="Fixed":
+        data["change"] = r["change"]
+    return data
 
 
 if __name__=="__main__":

@@ -12,6 +12,42 @@ import split_budget as sb
 
 
 class Source(unittest.TestCase):
+    def test_recovery(self):
+        def outcomes(name):
+            path = HERE/f"source-{name}-windows.jsonl"
+            lines = [json.loads(line) for line in path.read_text(encoding="ascii").splitlines()]
+            for row in lines:
+                self.assertEqual(row["kib"], [40,80,80,80])
+                self.assertEqual(row["fault"], "Down")
+                self.assertEqual(sum(map(sum,row["pose_late"])),0)
+                self.assertEqual(len(row["stage"]),2)
+                for flow in row["stage"]:
+                    self.assertEqual(sum(flow["late"]),0)
+            return lines
+
+        rows = outcomes("recovery")
+        names = ["Exclusive","Notice(88, false)","Notice(89, false)","Notice(89, true)",
+                 "Notice(92, false)","Notice(92, true)","Peer"]
+        self.assertEqual([r["change"] for r in rows], names+names[::-1])
+        for r in rows:
+            i = names.index(r["change"])
+            for d in r["stage"]:
+                if i<6:
+                    self.assertEqual(d["missing"],[0,0,[0,0,1,0,4,3][i],0])
+                if 2<=i<=5:
+                    self.assertEqual(d["previous"],dict(ready=True,replay=i in (3,5),timely=i in (3,5)))
+        self.assertEqual(sum(sum(d["missing"]) for r in rows[6:8] for d in r["stage"]),3)
+
+        rows = outcomes("repair")
+        self.assertEqual([r["change"] for r in rows],["Peer","Repair","Repair","Peer"]+
+                         ["Repair","Peer","Peer","Repair"])
+        for mode,misses in (("Peer",5),("Repair",0)):
+            dirs = [d for r in rows if r["change"]==mode for d in r["stage"]]
+            self.assertEqual(sum(sum(d["missing"]) for d in dirs),misses)
+            if mode=="Repair":
+                self.assertTrue(all(d["previous"]["timely"] and d["previous"]["replay"] for d in dirs))
+                self.assertEqual(sum(d["previous"]["already_seen"] for d in dirs),4)
+
     def test_results(self):
         rows = [json.loads(line) for line in (HERE/"source-handoff-windows.jsonl").read_text().splitlines()]
         cases = []

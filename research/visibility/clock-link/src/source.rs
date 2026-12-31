@@ -53,6 +53,89 @@ impl Fault {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Change {
+    Fixed,
+    Exclusive,
+    Notice(usize, bool),
+    Peer,
+    Repair,
+}
+
+impl Change {
+    fn masks(self, via: bool, g: usize, observed: u64) -> [u8; 5] {
+        if !(80..96).contains(&g) {
+            return lanes(via, g);
+        }
+        let promoted = [0, 1, 0, 1, 2];
+        match self {
+            Self::Exclusive => [0, 1, 0, 0, 3],
+            Self::Notice(at, _) if g >= at => promoted,
+            Self::Peer | Self::Repair if observed > 0 => promoted,
+            _ => lanes(via, g),
+        }
+    }
+    fn replay(self, g: usize, now: u64) -> bool {
+        if now >= (g as u64 + 2) * TICK {
+            return false;
+        }
+        match self {
+            Self::Notice(at, true) => g >= 88 && g + 1 == at,
+            Self::Repair => (80..96).contains(&g),
+            _ => false,
+        }
+    }
+    fn remote(self) -> bool {
+        matches!(self, Self::Peer | Self::Repair)
+    }
+}
+
+#[derive(Default)]
+struct Standby {
+    observed: u64,
+    pending: Option<(usize, Vec<u8>)>,
+}
+
+impl Standby {
+    fn keep(&mut self, g: usize, p: &[u8]) {
+        if self.observed == 0 && self.pending.as_ref().is_none_or(|(prev, _)| g > *prev) {
+            self.pending = Some((g, p.to_vec()));
+        }
+    }
+    fn promote(&mut self, now: u64) -> Option<(usize, Vec<u8>)> {
+        self.observed = now;
+        self.pending.take()
+    }
+}
+
+#[test]
+fn keep_only_latest_pending_generation() {
+    let mut last = Standby::default();
+    last.keep(87, &[1]);
+    last.keep(88, &[2]);
+    last.keep(86, &[3]);
+    assert_eq!(last.promote(CUT + 100), Some((88, vec![2])));
+    last.keep(89, &[4]);
+    assert_eq!(last.pending, None);
+    assert!(Change::Repair.replay(87, 89 * TICK - 1));
+    assert!(!Change::Repair.replay(87, 89 * TICK));
+    assert!(!Change::Repair.replay(79, 80 * TICK));
+}
+
+#[test]
+fn promotion_preserves_the_generation_deadline() {
+    assert_eq!(Change::Exclusive.masks(true, 80, 0), [0, 1, 0, 0, 3]);
+    let after = Change::Notice(92, true);
+    assert_eq!(after.masks(true, 91, 0), [1, 0, 1, 1, 2]);
+    assert_eq!(after.masks(true, 92, 0), [0, 1, 0, 1, 2]);
+    assert_eq!(Change::Peer.masks(true, 88, 0), [1, 0, 1, 1, 2]);
+    assert_eq!(Change::Peer.masks(true, 88, CUT + 1), [0, 1, 0, 1, 2]);
+    assert!(after.replay(91, 93 * TICK - 1));
+    assert!(!after.replay(91, 93 * TICK));
+    assert!(!after.replay(90, 92 * TICK));
+    assert!(!Change::Notice(89, false).replay(88, 89 * TICK));
+}
+
 #[test]
 fn path_counts_and_authorization() {
     for via in [false, true] {
@@ -86,19 +169,51 @@ fn path_counts_and_authorization() {
 // Each relay accepts one authenticated payload per direction and generation.
 // Receipts and the random originals meet only after the run, for validation.
 type Link = [(quinn::Endpoint, quinn::Connection); 2];
+type Inbox = Mutex<Vec<Option<Vec<u8>>>>;
+// Link, direction, copy index, admission time in ns, outcome.
+type Attempt = (usize, usize, usize, u64, &'static str);
 struct Stage {
     links: Vec<Link>,
     auth: [[Auth; 2]; 5],
     start: Instant,
     via: bool,
     fault: Fault,
-    inbox: [[Mutex<Vec<Option<Vec<u8>>>>; 2]; 8],
-    attempts: Mutex<Vec<(usize, usize, usize, u64, &'static str)>>,
+    change: Change,
+    standby: [Mutex<Standby>; 2],
+    inbox: [[Inbox; 2]; 8],
+    attempts: Mutex<Vec<Attempt>>,
 }
 
 impl Stage {
+    fn retry(&self, dir: usize, g: usize, body: &[u8]) {
+        let i = 2 * g;
+        let data = self.auth[1][dir].seal(b'D', i, body);
+        let at = elapsed(self.start);
+        if self.change.replay(g, at) && self.fault.permits(ROUTES[1][dir], 1, at) {
+            self.links[1][dir].1.send_datagram(data.into()).unwrap();
+            self.attempts
+                .lock()
+                .unwrap()
+                .push((1, dir, i, at, "queued"));
+        }
+    }
+
     fn push(&self, node: usize, dir: usize, g: usize, body: &[u8]) {
-        for (e, mask) in lanes(self.via, g).into_iter().enumerate() {
+        let observed = if node == ROUTES[1][dir] && self.change.remote() {
+            let mut state = self.standby[dir].lock().unwrap();
+            if self.change == Change::Repair && (80..96).contains(&g) {
+                state.keep(g, body);
+            }
+            state.observed
+        } else {
+            0
+        };
+        for (e, mask) in self
+            .change
+            .masks(self.via, g, observed)
+            .into_iter()
+            .enumerate()
+        {
             if ROUTES[e][dir] != node {
                 continue;
             }
@@ -111,7 +226,7 @@ impl Stage {
                 let at = elapsed(self.start);
                 let status = if !self.fault.permits(node, e, at) {
                     "denied"
-                } else if self.fault.closed(e) && at >= CUT {
+                } else if !self.change.remote() && self.fault.closed(e) && at >= CUT {
                     "closed"
                 } else {
                     match self.links[e][dir].1.send_datagram(data.into()) {
@@ -136,11 +251,33 @@ impl Stage {
         while let Ok(msg) = tokio::time::timeout_at(deadline, conn.read_datagram()).await {
             let Ok(msg) = msg else {
                 assert!(self.fault.closed(e) && elapsed(self.start) >= CUT);
+                if self.change.remote() && matches!((e, side), (0, 0) | (2, 1)) {
+                    // Only the surviving S or B can observe the remote close.
+                    assert!(matches!(
+                        conn.closed().await,
+                        quinn::ConnectionError::ApplicationClosed(_)
+                    ));
+                    let pending = self.standby[side]
+                        .lock()
+                        .unwrap()
+                        .promote(elapsed(self.start));
+                    if let Some((g, body)) = pending {
+                        self.retry(side, g, &body);
+                    }
+                }
                 break;
             };
             let (kind, i, p) = auth.read(&msg).unwrap();
             let g = i / 2;
-            assert!(g < 160 && lanes(self.via, g)[e] & (1 << (i % 2)) != 0);
+            let expected = self.change.masks(self.via, g, 0)[e];
+            let alternate = match self.change {
+                Change::Peer | Change::Repair if (80..96).contains(&g) => {
+                    self.change.masks(true, g, 1)[e]
+                }
+                Change::Notice(t, true) if g + 1 == t && e == 1 => 1,
+                _ => 0,
+            };
+            assert!(g < 160 && (expected | alternate) & (1 << (i % 2)) != 0);
             let at = elapsed(self.start);
             if kind == b'A' && p.is_empty() {
                 acks.push((i, at));
@@ -164,7 +301,7 @@ impl Stage {
     }
 }
 
-async fn trial(via: bool, fault: Fault, rates: [u64; 4]) {
+async fn trial(via: bool, fault: Fault, rates: [u64; 4], change: Change) {
     let [s, a, b, c] = rates;
     let kib = [a, b, c, 28, 28, 28, s, 28];
     let budgets = kib.map(|k| Arc::new(governor::RateLimiter::direct(quota(k * 1024))));
@@ -206,6 +343,8 @@ async fn trial(via: bool, fault: Fault, rates: [u64; 4]) {
         start,
         via,
         fault,
+        change,
+        standby: std::array::from_fn(|_| Mutex::new(Standby::default())),
         inbox: std::array::from_fn(|_| std::array::from_fn(|_| Mutex::new(vec![None; 160]))),
         attempts: Mutex::new(Vec::new()),
     });
@@ -227,7 +366,7 @@ async fn trial(via: bool, fault: Fault, rates: [u64; 4]) {
         }
     }
     let rng = SystemRandom::new();
-    let mut originals = Vec::new();
+    let mut originals: Vec<[[u8; 160]; 2]> = Vec::new();
     let mut generated = Vec::new();
     wait_until(base, offset);
     let counters = || bytes.each_ref().map(|x| x.load(Ordering::Relaxed));
@@ -238,9 +377,24 @@ async fn trial(via: bool, fault: Fault, rates: [u64; 4]) {
             if at == CUT {
                 for (e, link) in stage.links.iter().enumerate() {
                     if fault.closed(e) {
-                        for (_, conn) in link {
-                            conn.close(0u32.into(), b"withdraw");
+                        for (side, (_, conn)) in link.iter().enumerate() {
+                            if !change.remote() || ROUTES[e][side] == A {
+                                conn.close(0u32.into(), b"withdraw");
+                            }
                         }
+                    }
+                }
+            }
+            if matches!(change,Change::Notice(t,_) if i==t) {
+                let now = elapsed(start);
+                for state in &stage.standby {
+                    state.lock().unwrap().promote(now);
+                }
+                let g = i - 1;
+                if change.replay(g, now) {
+                    stage.retry(0, g, &originals[g][0]);
+                    if let Some(p) = stage.inbox[B][1].lock().unwrap()[g].as_ref() {
+                        stage.retry(1, g, p);
                     }
                 }
             }
@@ -297,6 +451,7 @@ async fn trial(via: bool, fault: Fault, rates: [u64; 4]) {
     println!(
         "source {}",
         json!({"via":via,"fault":format!("{fault:?}"),"kib":kib,
+        "change":format!("{change:?}"),"observed":stage.standby.each_ref().map(|t|t.lock().unwrap().observed),
         "generated":generated,"attempts":*stage.attempts.lock().unwrap(),"ends":ends,"costs":costs})
     );
     for (ep, _) in stage.links.iter().chain(&friends).flatten() {
@@ -317,6 +472,33 @@ async fn source_loopback() {
         }
     }
     for &(via, fault, rates) in cases.iter().chain(cases.iter().rev()) {
-        trial(via, fault, rates).await;
+        trial(via, fault, rates, Change::Fixed).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "standby S-B connection, replay at most the previous generation"]
+async fn recovery_loopback() {
+    use Change::*;
+    let cases = [
+        Exclusive,
+        Notice(88, false),
+        Notice(89, false),
+        Notice(89, true),
+        Notice(92, false),
+        Notice(92, true),
+        Peer,
+    ];
+    for &change in cases.iter().chain(cases.iter().rev()) {
+        trial(true, Fault::Down, [40, 80, 80, 80], change).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "peer close with or without one authenticated frame retained locally"]
+async fn repair_loopback() {
+    use Change::*;
+    for change in [Peer, Repair, Repair, Peer, Repair, Peer, Peer, Repair] {
+        trial(true, Fault::Down, [40, 80, 80, 80], change).await;
     }
 }

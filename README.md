@@ -6,7 +6,7 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 
 [舞台转发交接](analysis/handoff.md) 在 Windows 本机用五条 QUIC 连接检查谁的好友动作会迟到。[拆分双发与 Core 出口对照](analysis/handoff-split.md) 核对单边停发和接收端信息年龄。[主备分工](analysis/stage-reserve.md)与[分批交接](analysis/stage-waves.md)给出不同设备配额下的容量与具体分配。
 
-[备用节点怎样取得内容](analysis/source-handoff.md) 加入独立数据源，比较源直送与旧节点转交，分别测试撤权、断开和带宽不足。
+[备用节点怎样取得内容](analysis/source-handoff.md) 加入独立数据源，比较源直送与旧节点转交，分别测试撤权、断开和带宽不足。[断开后能追回几代](analysis/source-recovery.md) 对照延迟通知与 Quinn 主动关闭事件。
 
 [公共画面怎样选路](analysis/lan-stage.md) 对照 VRChat 的同步方式、两种转发方案及弱节点分工。[采样时刻与状态年龄](research/visibility/clock-link/capture-age.md) 解释为什么收齐动作仍会错过截止。按原定采样时刻，两向每 90 代均及时送达 79 代的目标仍未通过。
 
