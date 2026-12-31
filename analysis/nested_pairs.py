@@ -81,6 +81,10 @@ def report(path):
             print("gate",prep,"groups",sum(r["groups8"] for r in gate),
                   "total",sum(r["total_groups"] for r in gate),
                   "main8",sum(r["main8"] for r in gate),"extra8",sum(r["extra8"] for r in gate))
+            if mode:
+                delta = [r["main8"]-triples[r["trial"],prep][0]["main8"] for r in gate]
+                print("main8 changes",*delta,"total gains",
+                      sum(d+r["extra8"]>0 for d,r in zip(delta,gate)))
         for g in ("244","246"):
             print(g,"main/extra",sum(r["main"+g] for r in sample),sum(r["extra"+g] for r in sample),
                   "passing before/after",*(sum(r[k+g]>=79 for r in sample) for k in ("floor","total")))
