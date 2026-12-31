@@ -1,0 +1,7 @@
+gate,metric,repaired,fair,difference,label_before,label_after,slots_before,slots_after,twice_label,twice_slots,wins,wins_label_before,wins_label_after
+original,covered,7822,8130,308,239,227,81,69,466,150,6,6,6
+early,covered,8813,9045,232,274,267,-35,-42,541,-77,6,6,6
+both,covered,16635,17175,540,513,494,46,27,1007,73,12,12,12
+original,steady,1864,1997,133,59,50,83,74,109,157,6,6,6
+early,steady,2190,2215,25,66,57,-32,-41,123,-73,5,6,6
+both,steady,4054,4212,158,125,107,51,33,232,84,11,12,12
