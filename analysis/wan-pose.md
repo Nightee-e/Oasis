@@ -13,7 +13,7 @@
 | 10 次数据报 | Windows 核对收到并回送 10 份，Mac 收回 10 份，往返范围 496.860 至 1110.103 ms |
 | 路径 | Windows 收到数据时、Mac 发送和收回时的选中路径均为中继 |
 
-[Mac 回报](https://github.com/Nightee-e/Oasis/issues/2#issuecomment-8246098524) · [Windows 回报](https://github.com/Nightee-e/Oasis/issues/2#issuecomment-8246099232)
+[Mac 回显汇总](wan-echo-mac.json) · [Windows 回报](https://github.com/Nightee-e/Oasis/issues/2#issuecomment-8246099232)
 
 Windows 在本机做了相同的仅中继地址引导，两端建连时选中中继，随后 10 次数据报均选中 IP 路径。因此能观察到路径变化。跨网这一轮没有观察到同样变化。采样只说明取样时选中的路径，无法由此判断双方的 NAT 类型或断定今后无法直连。
 
@@ -28,13 +28,15 @@ Windows 在本机做了相同的仅中继地址引导，两端建连时选中中
 | Windows → Mac | 177 | 148 | 148 | 0 |
 | Mac → Windows | 177 | 177 | 70 | 0 |
 
-[Windows 记录](wan-pose-windows.jsonl) · [Mac 回报](https://github.com/Nightee-e/Oasis/issues/2#issuecomment-8246194218)
+[Windows 记录](wan-pose-windows.jsonl) · [Mac 记录](wan-pose-mac.jsonl) · [双端核对程序](wan_check.py)
 
 **到达和回执分开计。** Mac 发出的 177 份都已在 Windows 收到，但其中 107 份在 Mac 退出前没有完成往返。Windows 发出的 29 份未在 Mac 观测窗口内出现，全部属于最后的 90 Hz 段。没有足够证据将这些未到达的包都算成链路丢包。两端均无重复或格式错误。两端发送取样均走中继。
 
 | 回执中位往返 ms | 预热 | 34 Hz | 45 Hz | 90 Hz |
 |---|---:|---:|---:|---:|
 | Windows | 890 | 3406 | 2844 | 3172 |
-| Mac 报告的约数 | 836 | 2191 | 3836 | 无回执 |
+| Mac | 836.237 | 2191.259 | 3836.339 | 无回执 |
 
 表内只计算收到的回执。Mac 的 90 Hz 段全部送到了 Windows，本端回执数为零。两端都没达到 8 ms 或 50 ms 的预约回执目标。连续采样时出现秒级等待，积压具体发生在哪个环节仍需分开验证。
+
+核对两份记录，合计发出 354 份，对端收到 325 份，原发送方在观测结束前收到 218 份回执。第二轮 Windows 的 Python 3.12.10 使用 `time.monotonic_ns()`，本机报告底层为 GetTickCount64，分辨率 15.625 ms，连续跳变约 15–16 ms。表中 Windows 的毫秒值是记录值，不能拿来判别相近的毫秒差异。最短一档的中位数已接近一秒，计时粒度解释不了这段等待。

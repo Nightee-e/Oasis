@@ -25,6 +25,8 @@ Windows，Python 3.12，单进程四个 Zenoh 会话。两个端点分别连到 
 | A 关闭 | 0 | 32 | 32 | 15.362 |
 | A 停发且 B 禁止回复 | 0 | 0 | 0 | — |
 
+[Mac 独立回环复测](zenoh-recovery-mac.jsonl)中，正常、A 停发、A 关闭三组也分别在 50 ms 内收到 32/32 份，最慢分别为 0.730、11.200、9.587 ms，禁止回复时收到 0/32 份。两台机器分别跑在各自的回环网络。另见[真正跨网的 iroh 对照](wan-pose.md)，传输组件、拓扑和负载均不同。
+
 [各轮汇总](zenoh-recovery-windows.jsonl)中没有重复交付。两个订阅分别计数。是否重复只在应用回调处统计，链路仍可能发送冗余数据。复现时在仓库根目录运行 `uv run research/visibility/zenoh_recovery.py`，或在独立 Python 环境中安装 `eclipse-zenoh==1.10.2`、`trustme==1.2.1` 后直接运行脚本。
 
 ## 接入边界
