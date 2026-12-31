@@ -66,8 +66,8 @@ def encode(key,role,kind,i=0,payload=b""):
     return body+hmac.digest(key,body,"sha256")
 
 
-def read(key,peer,packet):
-    if len(packet) not in (36,448):
+def read(key,peer,packet,lengths=(36,448)):
+    if len(packet) not in lengths:
         return
     body = packet[:-32]
     if not hmac.compare_digest(hmac.digest(key,body,"sha256"),packet[-32:]):
