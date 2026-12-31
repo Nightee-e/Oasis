@@ -44,6 +44,39 @@ class Trial(unittest.TestCase):
         self.assertFalse(probe.skip_stale("cap3", range(10), range(8)))
         self.assertFalse(probe.skip_stale("full2", range(10), []))
 
+    def test_pressure_replay(self):
+        from wan_pressure import compare
+        # A deterministic 550 ms RTT, with no packet loss. Both ends use
+        # identical clocks and the same synthetic send/receive timeline.
+        entries = probe.pressure_plan()
+        sent, ack, seen, skips = {}, {}, {}, []
+        trace = dict(version=1, run="11ee11ee11ee11ee", sends=[], reads=[], paths=[])
+        for i, (phase, due) in enumerate(entries):
+            finished = {k: v for k, v in ack.items() if v[0] <= due}
+            if probe.skip_stale(phase, sent, finished):
+                skips.append([i, due, due])
+                continue
+            received, done = due+275_000_000, due+550_000_000
+            sent[i] = (due, due, "relay")
+            ack[i] = (done, "relay")
+            seen[i] = received
+            trace["sends"].append([i, due, due, due+500, done])
+            trace["reads"].append([i, received, received+1000, received+1500])
+            trace["paths"].append([i, "relay", "relay"])
+        reports = [dict(scope="paired-iroh", role=role, mode="pressure",
+                        timeline=trace, skipped=skips,
+                        **probe.summary(entries, sent, seen, ack, 0, 0))
+                   for role in ("mac", "win")]
+        rows = list(compare(reports))
+        for side in (rows[:3], rows[3:]):
+            self.assertEqual([r["planned"] for r in side], [60]*3)
+            self.assertEqual([r["submitted"] for r in side], [60, 30, 60])
+            self.assertEqual([r["max_outstanding"] for r in side], [6, 3, 6])
+            self.assertEqual([r["gap_max_us"] for r in side], [100000, 400000, 100000])
+        skips.pop()
+        with self.assertRaises(ValueError):
+            list(compare(reports))
+
     def test_hint_filter(self):
         from types import SimpleNamespace
         # Parse strings only. No socket is created or contacted.
