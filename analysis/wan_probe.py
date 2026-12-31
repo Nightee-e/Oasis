@@ -174,10 +174,27 @@ def freshness(entries, receipts):
                 delay_range_us=(max(shifts)-min(shifts)+999)//1000 if shifts else None)
 
 
-async def run_pair(conn, expected, side, scope):
+SOCKET_COUNTERS = (
+    "holepunch_attempts", "num_conns_opened", "num_conns_direct",
+    "paths_direct", "paths_relay", "transport_ip_paths_added", "transport_ip_paths_removed",
+    "relay_conns_ratelimited", "relay_conns_failed", "send_relay_queue_full",
+    "send_ipv4", "send_ipv6", "send_relay", "recv_data_ipv4", "recv_data_ipv6",
+    "recv_data_relay",
+)
+
+
+def socket_counters(ep):
+    """A new endpoint per trial. No path, description or peer identifiers."""
+    stats = ep.stats()
+    return {k: stats["socket:"+k].value if "socket:"+k in stats else None
+            for k in SOCKET_COUNTERS}
+
+
+async def run_pair(conn, expected, side, scope, ep=None):
     require(conn.remote_id().to_bytes() == expected.to_bytes() and conn.alpn() == ALPN,
             "wrong peer or protocol")
     require((conn.max_datagram_size() or 0) >= HEAD.size+412, "MTU")
+    snapshot = socket_counters(ep) if ep is not None and TIMELINE is not None else None
     here = samples(ROLES[side])
     there = samples(ROLES[1-side])
     slow = ALPN.endswith(b"/slow")
@@ -259,6 +276,8 @@ async def run_pair(conn, expected, side, scope):
     if DIRECT_HINT:
         report["initial_hint"] = "one-public-socket"
     if TIMELINE is not None:
+        if snapshot is not None:
+            report["socket_counters"] = dict(connected=snapshot, drained=socket_counters(ep))
         # Only relative offsets. Incoming frames and outgoing ACK receipts
         # at the same index belong to opposite directions.
         report["timeline"] = dict(
@@ -330,12 +349,12 @@ async def accept_peer(ep, expected, alpn):
 
 async def serve(ep, expected, scope):
     conn = await accept_peer(ep, expected, ALPN)
-    return await run_pair(conn, expected, 1, scope)
+    return await run_pair(conn, expected, 1, scope, ep)
 
 
 async def join(ep, addr, scope):
     conn = await asyncio.wait_for(ep.connect(addr, ALPN), 25)
-    return await run_pair(conn, addr.id(), 0, scope)
+    return await run_pair(conn, addr.id(), 0, scope, ep)
 
 
 async def same_machine(loop, *, threaded=False):
@@ -372,13 +391,19 @@ async def trial(args):
             return [dict(relay_policy=RELAY_POLICY, online=True)]
         finally:
             await ep.close()
-    async with paired(args, ALPN) as wire:
-        return [await run_pair(*wire, scope)]
+    async with paired_endpoint(args, ALPN) as (wire, ep):
+        return [await run_pair(*wire, scope, ep)]
 
 
 @asynccontextmanager
 async def paired(args, alpn):
     """Keep the endpoint alive for one application with a pinned peer."""
+    async with paired_endpoint(args, alpn) as (wire, _):
+        yield wire
+
+
+@asynccontextmanager
+async def paired_endpoint(args, alpn):
     relays = sorted(relay_mode().relay_map().urls())
     if len(args) == 3 and args[0] == "host":
         expected = peer(args[1])
@@ -395,7 +420,7 @@ async def paired(args, alpn):
             sealed = base64.urlsafe_b64encode(SealedBox(target).encrypt(msg)).decode()
             print("OASIS-WAN1", sealed, flush=True)
             conn = await asyncio.wait_for(accept_peer(ep, expected, alpn), 240)
-            yield conn, expected, 1
+            yield (conn, expected, 1), ep
         finally:
             await ep.close()
     elif len(args) == 3 and args[0] == "join":
@@ -416,7 +441,7 @@ async def paired(args, alpn):
             conn = await asyncio.wait_for(ep.connect(addr, alpn), 25)
             require(conn.remote_id().to_bytes() == remote.to_bytes() and conn.alpn() == alpn,
                     "wrong peer or protocol")
-            yield conn, remote, 0
+            yield (conn, remote, 0), ep
         finally:
             await ep.close()
     else:

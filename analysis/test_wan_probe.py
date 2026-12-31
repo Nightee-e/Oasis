@@ -18,6 +18,18 @@ except ModuleNotFoundError as error:
 
 
 class Trial(unittest.TestCase):
+    def test_socket_counter_selection(self):
+        from types import SimpleNamespace
+        stats = {"socket:num_conns_direct": SimpleNamespace(value=1, description="omitted"),
+                 "socket:send_relay_queue_full": SimpleNamespace(value=0),
+                 "socket:private_field": SimpleNamespace(value=1234)}
+        row = probe.socket_counters(SimpleNamespace(stats=lambda: stats))
+        self.assertEqual(row["num_conns_direct"], 1)
+        self.assertEqual(row["send_relay_queue_full"], 0)
+        self.assertIsNone(row["relay_conns_ratelimited"])
+        self.assertNotIn("private_field", row)
+        self.assertNotIn("omitted", str(row))
+
     def test_selected_metrics(self):
         from types import SimpleNamespace
         paths, ids = [], {}
