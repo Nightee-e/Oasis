@@ -89,13 +89,18 @@ def bridge(old,new,gate):
     return peak,gap,run
 
 
-def compare(base,target,name):
+def read_pair(base,target,name):
     phase,slots,lag = [(base/file).read_bytes() for file in
                        ("phases.bin","slots.bin",name+"-bounds.bin")]
     for file,value in zip(("phases.bin","slots.bin",name+"-bounds.bin"),(phase,slots,lag)):
         check(value==(target/file).read_bytes(),"calendar inputs differ")
     a,x = load(base,name,phase,slots,lag)
     b,y = load(target,name,phase,slots,lag)
+    return a,x,b,y
+
+
+def compare(base,target,name):
+    a,x,b,y = read_pair(base,target,name)
     dup,miss,bad,strict = seams(x,y,T)
     r = radius([u!=v for u,v in zip(a,b)])
     gate = max((i for i in range(T) if not strict[i]),key=r.__getitem__)
