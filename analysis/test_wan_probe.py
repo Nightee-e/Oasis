@@ -18,6 +18,23 @@ except ModuleNotFoundError as error:
 
 
 class Trial(unittest.TestCase):
+    def test_hint_filter(self):
+        from types import SimpleNamespace
+        # Parse strings only. No socket is created or contacted.
+        for item in ("127.0.0.1:80", "10.1.2.3:443", "100.64.1.1:5555",
+                     "[::1]:123", "[fe80::1%en0]:9000", "[ff02::1]:4040",
+                     "[::ffff:10.0.0.1]:44", "192.0.2.4:99", "224.1.2.3:1",
+                     "https://host", "peer:123", "8.8.8.8:99999", "8.8.8.8:0001",
+                     None, {}, "8.8.8.8:1/anything"):
+            self.assertFalse(probe.public_socket(item))
+        hints = ["192.168.1.10:9999", "8.8.8.8:40000", "[2606:4700:4700::1111]:1234"]
+        addr = SimpleNamespace(direct_addresses=lambda: hints)
+        self.assertEqual(probe.endpoint_hint(addr), hints[1])
+        self.assertTrue(probe.public_socket(hints[2]))
+        del hints[1:]
+        with self.assertRaises(ValueError):
+            probe.endpoint_hint(addr)
+
     def test_samples_and_timing(self):
         for role in ("mac", "win"):
             self.assertEqual([len(x) for x in probe.samples(role)], [412]*3)
