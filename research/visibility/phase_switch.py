@@ -49,7 +49,7 @@ def load_rows(rows):
     return load((",".join(row[:-1])+"\n" for row in rows))
 
 
-def windows(plans):
+def windows(plans, minimum=34):
     # Prepare every nominal second transition. A missing bonus only subtracts
     # from the full mode. Invariant base reservations cannot be reassigned.
     masks = []
@@ -60,7 +60,7 @@ def windows(plans):
                 v[g] |= 1 << (at//100000000)
         masks.append(v)
     for a,f,b in zip(*masks):
-        require((a & f & b) == b and bin(b).count("1")==34, "coverage")
+        require((a & f & b) == b and bin(b).count("1")==minimum, "coverage")
     # The proof above covers arbitrary subsets. Also report the exact minimum
     # on each of the nine boundaries when each individual table is intact.
     for label,first in zip(TIERS,masks):
@@ -72,7 +72,7 @@ def windows(plans):
                 for t in range(90):
                     n += ((y>>t)&1)-((x>>t)&1)
                     low = min(low,n)
-            require(low >= 34, "seam")
+            require(low >= minimum, "seam")
             yield label,other,low
 
 
