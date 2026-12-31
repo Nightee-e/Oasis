@@ -24,3 +24,11 @@ async def link(a, b, stop):
 - `deliver(instance, frame)` 是同步回调，快速交给本机待处理队列。来源名由接收方本地绑定。收到的 `frame` 只有 `sequence` 和 `head_hands`。如果需要本机采样时刻，由驱动在收件时另记。
 - 每个数据报 93 B，网络字节序，依次为 1 B 房间编号（0 为 A，1 为 B）、8 B 无符号序号、21 个 32 位浮点数（头、左手、右手各 3 个位置和 4 个四元数分量）。仅接受两个约定房间、固定长度和有限数值。不解析地址、命令、设备信息或外部时间。每条连接内每个方向独立过滤重复和倒退的序号。
 - `sent` 是本机提交给数据报接口的次数，`received` 是交给回调的次数。没有确认、重传、离场事件或跨连接重放状态。连接停止时取消读写，身份随端点退出释放。这里只验收本机到本机的传输。
+
+## 用独立 Unity 测试程序核验
+
+运行 `uv run analysis/portal_guest.py PLAYER OUTPUT`。`PLAYER` 是本机项目测试可执行文件，`OUTPUT` 必须是新目录。启动方式沿用[双房间桌面夹具](portal-fixture.md)，保留 GPU。这里在模拟对方和本机 HTTP/SSE 之间插入一对仅回环的 iroh 端点。双方只使用最近一份待发送姿态，停发后保持 SSE 连接，等客户端报告角色已离场。
+
+`guest.json` 实际是逐行文本。按[Windows 对照记录](https://github.com/Nightee-e/Oasis/issues/2#issuecomment-8246754905)核验以下顺序。首行角色色像素须大于 30，分别检查位于 A 和 B 时的头部横坐标、深度、左手横坐标和朝向。B 的横坐标含 40 米场景偏移。采用与本轮两位小数输出匹配的绝对容差 0.011。最后必须有零像素记录和 `gone`。这是本轮固定动作和场景的验收条件，其他场景需改用对应的参照坐标。
+
+`python -IB -m unittest discover -s analysis -p 'test_portal*.py'` 在上述三项依赖齐全时覆盖本机 HTTP、SSE、两端数据报通路和逐行报告核验。单元测试使用合成数据。只有实际 Player 运行生成的报告可用于判定本机的 Unity 客户端表现。

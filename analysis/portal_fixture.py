@@ -193,7 +193,7 @@ async def scripted_peer(rooms, hold=2., linger=1., tick=1/30):
         await asyncio.sleep(tick)
 
 
-async def probe(player, output, deadline=60):
+async def probe(player, output, deadline=60, *, peer_driver=scripted_peer):
     """Launch the local desktop test build. The player owns its report format."""
     player = Path(player).resolve(strict=True)
     output = Path(output).resolve()
@@ -201,7 +201,7 @@ async def probe(player, output, deadline=60):
     report = output / "guest.json"
     rooms = Rooms()
     async with loopback(rooms) as ports:
-        driver = asyncio.create_task(scripted_peer(rooms))
+        driver = asyncio.create_task(peer_driver(rooms))
         try:
             proc = await asyncio.create_subprocess_exec(
                 str(player), "-batchmode", "-oasis", *map(str, ports),

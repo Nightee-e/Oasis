@@ -19,6 +19,18 @@ def frame(room, seq):
 
 
 class Wire(unittest.TestCase):
+    def test_guest_report(self):
+        from portal_guest import check_report
+        report = ("pixels 530 123822\nacross 0.32 -3.00 0.07 1.00 False\n"
+                  "together 39.68 0.95 39.93 -1.00 True\npixels 0 0\ngone\n")
+        self.assertEqual(check_report("\ufeff" + report.replace("\n", "\r\n"))["visible_pixels"], 530)
+        self.assertTrue(check_report(report.replace("530", "31"))["gone"])
+        for old, new in (("530", "30"), ("-1.00", "1.00"), ("0.07", "nan"),
+                         ("True", "False"), ("39.68", "0.32"), ("gone", ""),
+                         ("pixels 0 0", "pixels 1 0")):
+            with self.assertRaises(ValueError):
+                check_report(report.replace(old, new))
+
     def test_whitelist(self):
         original = frame(p.B, 2**63+1)
         body = p.encode(p.B, original)
