@@ -4,6 +4,23 @@ import lan_pose as lan
 
 
 class LanPose(unittest.TestCase):
+    def test_class_window(self):
+        segments = lan.series()
+        self.assertEqual(len(segments),22)
+        counts = {}
+        for hz,policy,rows in segments[:18]:
+            counts[hz,policy] = counts.get((hz,policy),0)+1
+            self.assertEqual(len(rows),4*hz)
+            self.assertTrue(all(a<b for a,b in zip(rows,rows[1:])))
+            self.assertTrue(0<=min(rows)<max(rows)<4*lan.NS)
+        self.assertEqual(counts,{(hz,w):3 for hz in (34,45,90) for w in ("plain","staged")})
+        for hz,policy,rows in segments[18:]:
+            self.assertEqual(hz,90)
+            gap = int(policy.removeprefix("mute"))
+            self.assertEqual(len(rows),360-gap)
+            self.assertEqual(rows[135],(135+gap)*lan.NS//90)
+        self.assertEqual(sum(len(rows) for _,_,rows in segments),5371)
+
     def test_two_independent_budgets(self):
         # A delayed launch followed by a quick reply still misses the planned deadline.
         ms = 1_000_000

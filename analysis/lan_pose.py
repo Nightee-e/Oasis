@@ -1,4 +1,4 @@
-"""Two agreed LAN endpoints only. One run, three four-second synthetic traces."""
+"""Two agreed LAN endpoints only. Balanced timing comparisons and intentional sender gaps."""
 import csv
 import hmac
 import ipaddress
@@ -40,6 +40,27 @@ def schedule():
             for j in range(4) for t in seq]
 
 
+def series():
+    times = schedule()
+    traces = {hz:[t-4*k*NS for t in times if t//(4*NS)==k] for k,hz in enumerate((34,45,90))}
+    runs = []
+    for rotation in ((34,45,90),(45,90,34),(90,34,45)):
+        for hz in rotation:
+            modes = ("plain","staged") if len(runs)%4==0 else ("staged","plain")
+            runs.extend((hz,mode,traces[hz]) for mode in modes)
+    for skip in (1,11,23,90):
+        runs.append((90,"mute"+str(skip),traces[90][:135]+traces[90][135+skip:]))
+    return runs
+
+
+def wait_until(target,staged):
+    while True:
+        left = target-CLOCK()
+        if left<=0:
+            return
+        time.sleep((min(left,1000000) if staged else left)/NS)
+
+
 def encode(key,role,kind,i=0,payload=b""):
     body = struct.pack("!ccH",role,kind,i)+payload
     return body+hmac.digest(key,body,"sha256")
@@ -74,8 +95,8 @@ def run(sock,role,key):
     me,peer = (b"W",b"M") if role=="win" else (b"M",b"W")
     src = samples(role)
     expected = samples("mac" if role=="win" else "win")
-    times = schedule()
-    count = len(times)
+    runs = series()
+    count = sum(len(times) for _,_,times in runs)
     called,received,acks = ([0]*count for _ in range(3))
     ready,done = threading.Event(),threading.Event()
     sock.settimeout(0.04)
@@ -126,20 +147,30 @@ def run(sock,role,key):
         if errors or not ready.is_set():
             raise TimeoutError("no handshake")
         start = CLOCK()+NS//2
-        for i,t in enumerate(times):
-            time.sleep(max(0,start+t-CLOCK())/NS)
-            called[i] = CLOCK()
-            send(b"D",i,src[i%3])
+        chunks = []
+        lo = 0
+        for k,(hz,policy,times) in enumerate(runs):
+            targets = [start+4*k*NS+t for t in times]
+            cpu = time.thread_time_ns()
+            for i,t in enumerate(targets,lo):
+                wait_until(t,policy!="plain")
+                called[i] = CLOCK()
+                send(b"D",i,src[i%3])
+            chunks.append((lo,lo+len(times),hz,policy,targets,time.thread_time_ns()-cpu))
+            lo += len(times)
         time.sleep(1)
     finally:
         done.set()
         worker.join()
     if errors:
         raise OSError("receive failed")
-    for lo,hi,hz in ((0,136,34),(136,316,45),(316,count,90)):
-        planned = [start+t for t in times[lo:hi]]
+    for k,(lo,hi,hz,policy,planned,cpu) in enumerate(chunks):
         result = statistics(planned,called[lo:hi],acks[lo:hi],received[lo:hi])
-        print(json.dumps(dict(role=role,hz=hz,**result)))
+        if policy.startswith("mute"):
+            a,b = received[lo+134:lo+136]
+            result["restart_gap_ns"] = b-a if a and b else None
+            result["restart_ack_ns"] = acks[lo+135]-planned[135] if acks[lo+135] else None
+        print(json.dumps(dict(role=role,segment=k,hz=hz,policy=policy,cpu_ns=cpu,**result)))
 
 
 def main():
@@ -150,7 +181,7 @@ def main():
     local = endpoint(cfg["ip"],cfg["port"])
     remote = endpoint(cfg["peer"],cfg["remote"])
     key = bytes.fromhex(cfg["trial"])
-    if local[0]==remote[0] or len(key)!=32 or cfg["id"]!="oasis-lan-T31a":
+    if local[0]==remote[0] or len(key)!=32 or cfg["id"]!="oasis-lan-T31b":
         raise ValueError("endpoint or session")
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
         sock.setsockopt(socket.IPPROTO_IP,socket.IP_TTL,1)
