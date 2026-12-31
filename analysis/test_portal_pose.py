@@ -76,6 +76,13 @@ class Wire(unittest.TestCase):
 
 
 class Local(unittest.IsolatedAsyncioTestCase):
+    async def test_different_application_cannot_use_this_connection(self):
+        async with p.local_pair() as (left, right):
+            for wire in left, right:
+                with self.assertRaises(ValueError):
+                    p.verify(*wire, alpn=b"oasis/hosted-world/1")
+                p.verify(*wire)
+
     async def test_exit_is_explicit(self):
         async with p.local_pair() as (left, right):
             with self.assertRaises(TimeoutError):

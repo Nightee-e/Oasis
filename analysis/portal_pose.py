@@ -39,10 +39,10 @@ def decode(data):
     return ROOMS[room], frame
 
 
-def verify(conn, expected, side):
+def verify(conn, expected, side, *, alpn=ALPN):
     require(side in (0, 1) and conn.side() == (iroh.Side.CLIENT, iroh.Side.SERVER)[side],
             "connection role")
-    require(conn.remote_id().to_bytes() == expected.to_bytes() and conn.alpn() == ALPN,
+    require(conn.remote_id().to_bytes() == expected.to_bytes() and conn.alpn() == alpn,
             "wrong peer or protocol")
     require((conn.max_datagram_size() or 0) >= PACKET.size, "datagram size")
 
@@ -93,13 +93,13 @@ async def confirm_gone(sender):
     require(await sender.stopped() is None, "removal report not delivered")
 
 
-async def exchange(conn, expected, side, local_updates, deliver, stop):
+async def exchange(conn, expected, side, local_updates, deliver, stop, *, alpn=ALPN):
     """Pump one peer until stop.set(). Caller owns the connection and deadline.
 
     local_updates is a single-slot asyncio.Queue of (room, frame). deliver is
     synchronous. Source identity stays local and comes from the pinned peer.
     """
-    verify(conn, expected, side)
+    verify(conn, expected, side, alpn=alpn)
     require(local_updates.maxsize == 1, "use a single pending local pose")
     stats = dict(sent=0, received=0, send_stale=0, receive_stale=0, invalid=0)
 
