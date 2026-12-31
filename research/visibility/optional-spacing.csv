@@ -1,0 +1,7 @@
+gate,mode,required,options,next_delay,next_gate,next_due,chain_gate,chain_either,min_slack_ns,max_cut_ns,max_delay_ns,start_pos,end_pos,length,excess_ns,min_tail_ns
+early,base,106932,0,0,0,0,0,0,-1,0,192,6521,6542,22,6,4240
+early,mixed,106932,262,237,20,57,25,112,9074,102036,192,6521,6542,22,6,4240
+early,all,106932,838,733,71,186,89,343,4305,106805,192,6521,6542,22,6,4240
+original,base,107430,0,0,0,0,0,0,-1,0,192,6521,6542,22,6,3968
+original,mixed,107430,225,203,21,44,25,94,4305,106805,192,6521,6542,22,6,3968
+original,all,107430,686,625,64,151,83,301,3967,107143,179,62078,62099,22,7,3953
