@@ -10,6 +10,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from wan_comparison import comparison, gap_excess_floor_us, load_pair, pair
+from portal_timeout import replay, timeout_bounds
 
 
 class Archive(unittest.TestCase):
@@ -73,6 +74,19 @@ class Archive(unittest.TestCase):
             self.assertLessEqual(bound * 1000, sum(max(0, g-500_000_000) for g in gaps))
             self.assertGreater(bound, 0)
             self.assertEqual(gap_excess_floor_us(stats, 600_000), 0)
+
+    def test_visibility_limit(self):
+        rows = list(replay(1_000_000))
+        self.assertEqual([r["gaps_over_min"] for r in rows], [0, 4, 1, 1])
+        self.assertEqual([r["total_hidden_floor_us"] for r in rows],
+                         [0, 727534, 281905, 366705])
+        for row in rows:
+            rec = load_pair(HERE, row["trial"])[row["recipient"]]["freshness"]
+            limit = row["no_hide_timeout_us"]
+            self.assertEqual(timeout_bounds(rec, limit)["gaps_over_min"], 0)
+            self.assertGreater(timeout_bounds(rec, limit-1)["gaps_over_min"], 0)
+        with self.assertRaises(ValueError):
+            timeout_bounds({"advanced": 1}, 1_000_000)
 
 
 if __name__ == "__main__":
