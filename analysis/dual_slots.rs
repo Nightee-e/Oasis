@@ -3,7 +3,7 @@
 const HIGH: usize = 306;
 const FRAME_NS: usize = 596 * 8;
 
-fn calendar(mut emit: impl FnMut(usize, &'static str, usize, usize, usize, usize)) {
+fn calendar(split: bool, mut emit: impl FnMut(usize, &'static str, usize, usize, usize, usize)) {
     let low: [Vec<_>; 4] = std::array::from_fn(|p| (HIGH..1250).filter(|g| g % 4 == p).collect());
     let mut cursor = [0; 4];
     for j in 0..40 {
@@ -58,10 +58,15 @@ fn calendar(mut emit: impl FnMut(usize, &'static str, usize, usize, usize, usize
         emit(j, "reply", 0, 10010, 0, at);
         assert!(at + 10010 * 64 * 8 <= origin + 20_000_000);
         at = origin + 20_000_000;
+        let first = if split && j % 20 == 19 { 3500 } else { 0 };
         for (r, ids) in free.iter().enumerate() {
+            if r == 2 && first != 0 {
+                emit(j, "feedback", 0, first, 0, at);
+                at += first * 64 * 8;
+            }
             if r == 3 {
-                emit(j, "feedback", 0, feedback, 0, at);
-                at += feedback * 64 * 8;
+                emit(j, "feedback", first, feedback - first, 0, at);
+                at += (feedback - first) * 64 * 8;
                 let late = origin + 26_000_000 - (ids.len() + free[4].len()) * FRAME_NS;
                 assert!(at <= late);
                 at = late;
@@ -77,9 +82,16 @@ fn calendar(mut emit: impl FnMut(usize, &'static str, usize, usize, usize, usize
 
 fn main() {
     use std::io::{self, Write};
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    assert!(
+        args.is_empty() || args == ["--split-feedback"],
+        "usage: slots [--split-feedback]"
+    );
     let mut out = io::BufWriter::new(io::stdout().lock());
     writeln!(out, "period,kind,id,count,cycle,start_ns").unwrap();
-    calendar(|j, kind, g, n, c, at| writeln!(out, "{j},{kind},{g},{n},{c},{at}").unwrap());
+    calendar(!args.is_empty(), |j, kind, g, n, c, at| {
+        writeln!(out, "{j},{kind},{g},{n},{c},{at}").unwrap()
+    });
     out.flush().unwrap();
 }
 
@@ -92,7 +104,7 @@ mod tests {
         let mut seen = vec![[false; 90]; 1250];
         let mut end = 1_000_000;
         let mut public = [[0; 3]; 40];
-        calendar(|j, kind, id, n, cycle, start| {
+        calendar(false, |j, kind, id, n, cycle, start| {
             assert!(start >= end);
             let width = match kind {
                 "pose" => {
