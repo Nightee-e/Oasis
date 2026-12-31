@@ -99,9 +99,13 @@ def packets(plan):
             yield start+k*BYTE*size, kind, first+k, size, at, due
 
 
-def verify(plan, extra_ns=0, tighten_ns=0, low=True, charge=ACTION):
+def verify(plan, extra_ns=0, tighten_ns=0, low=True, charge=ACTION, *, tiers=None, phase_ns=None):
     """Independently decode every packet and close the cyclic boundary."""
     require(min(extra_ns, tighten_ns) >= 0, "negative budget")
+    if phase_ns is None:
+        phase_ns = [0]*G
+    require(len(phase_ns) == G and all(type(x) is int and 0 <= x < 1000000
+                                       for x in phase_ns), "phase offsets")
     delay, advance = MS+9*extra_ns, 9*tighten_ns
     last, first = None, None
     times = [[] for _ in range(G)]
@@ -119,7 +123,7 @@ def verify(plan, extra_ns=0, tighten_ns=0, low=True, charge=ACTION):
         slack[kind] = min(slack.get(kind, 1000*MS), due-end-advance)
         if kind == "pose":
             require(0 <= c < G and size == charge and due == at+8*MS, "pose")
-            q, rem = divmod(at-(16+25*(c % 4))*TICK, 100*TICK)
+            q, rem = divmod(at-9*phase_ns[c]-(16+25*(c % 4))*TICK, 100*TICK)
             require(not rem and 0 <= q < 90, (c, at, q))
             times[c].append((q, end))
         else:
@@ -137,9 +141,11 @@ def verify(plan, extra_ns=0, tighten_ns=0, low=True, charge=ACTION):
             require(next_id[j,name] == n, ("public count", j, name))
     misses = [Counter(), Counter()]
     waits = [0, 0]
+    high, top, base = (HIGH, 79, 34 if low else 0) if tiers is None else tiers
+    require(0 <= high <= G and 0 <= base <= top <= 90, "tier counts")
     for g, seq in enumerate(times):
-        tier = int(g >= HIGH)
-        expected = (79, 34 if low else 0)[tier]
+        tier = int(g >= high)
+        expected = (top, base)[tier]
         require(len(seq) == expected, (g, len(seq)))
         if not seq:
             continue
