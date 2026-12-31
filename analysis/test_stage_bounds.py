@@ -6,6 +6,18 @@ import stage_bounds as s
 
 
 class StageBounds(unittest.TestCase):
+    def test_observed_transitions_fit_each_matched_bound(self):
+        for host,kind in product(("windows","mac"),("full","access")):
+            path = Path(__file__).with_name(f"combined-{kind}-{host}.csv")
+            for pair in s.p.audit(s.p.read(path)).values():
+                for stage,(_,_,gl,gh,dl,dh,lo,hi) in s.compare(pair):
+                    if stage=="all":
+                        continue
+                    indices = [s.p.STAGES.index(k) for k in s.STAGES[stage]]
+                    g = sum(pair[1][f"x_{i}_7"] for i in indices)
+                    d = sum(pair[1][f"x_7_{i}"] for i in indices)
+                    self.assertTrue(gl<=g<=gh and dl<=d<=dh and lo<=g-d<=hi)
+
     def test_identical_ids_exhaustive(self):
         # 0 timely, 1 missed at this stage, 2 missed at another stage.
         observed = {}

@@ -141,6 +141,10 @@ def report(path,root):
               *(max(r[k] for r in group) for k in ["miss_len","gap_ns"]+peaks))
         print("entry losses",total["late_input"]+total["absent"])
         print("worst sums",*[total["w_"+k] for k in BINS+["packed_late","after_pack"]])
+        if m and CROSS[0] in group[0]:
+            print("stage",*STAGES[:-1])
+            print("gain8",*(total[f"x_{i}_7"] for i in range(7)))
+            print("drop8",*(total[f"x_7_{i}"] for i in range(7)))
     for field in ("groups8","main8","late_input","total_run","gap_ns"):
         print(field,"on-off",*[pair[1][field]-pair[0][field] for pair in pairs.values()])
 
