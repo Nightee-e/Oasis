@@ -5,6 +5,12 @@ import ingress_bound as b
 
 
 class IngressBoundTests(unittest.TestCase):
+    def test_waiting_at_previous_packet_includes_equal_launch_time(self):
+        slots = [10,20,30,40,50]
+        self.assertEqual(b.waiting(slots,1,50,10),3)
+        self.assertEqual(b.waiting(slots,4,50,10),0)
+        self.assertEqual(b.waiting(slots,0,50,10),0)
+
     def test_recovery_at_same_slot_both_stages(self):
         # Two jobs per 20 ns on a lane, 8 ns per stage, one 9 ns pause.
         self.assertEqual(b.recovery(9,8,20,2),(4,3,5))

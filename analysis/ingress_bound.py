@@ -1,4 +1,5 @@
 """Independent periodic two-lane certificate in integer ns, using kept binary tables."""
+from bisect import bisect_right
 from heapq import heappush, heappop
 from pathlib import Path
 import csv
@@ -71,6 +72,12 @@ def recovery(pause,h,period,jobs):
     idle = period-jobs*h
     s.check(idle>0,"no spare time for recovery")
     return idle,(pause+idle-1)//idle,(period-pause)//jobs
+
+
+def waiting(starts,i,due,gap):
+    # Packing finished strictly after due. At the previous pack timestamp
+    # all planned starts through due-gap have passed, but i has not begun.
+    return max(0,bisect_right(starts,due-gap)-i) if i else 0
 
 
 def verify(root):

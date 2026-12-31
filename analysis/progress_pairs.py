@@ -1,4 +1,4 @@
-"""Audit paired release runs with and without a pack timestamp."""
+"""Audit matched release runs for timing, expired jobs and ingress scheduling."""
 from collections import Counter
 from pathlib import Path
 import argparse
@@ -19,8 +19,9 @@ PRUNE = ("cut_required cut_optional before_late queued_late in_pack_late after_p
 
 def read(path):
     with path.open(encoding="ascii") as stream:
-        prune = ",cut_required," in stream.readline()
-    return n.base["read"](path,n.FIELDS+n.GUARD+EXTRA+(PRUNE if prune else [])+["partial"])
+        header = stream.readline()
+    variant = PRUNE if ",cut_required," in header else ["rerouted"] if ",rerouted," in header else []
+    return n.base["read"](path,n.FIELDS+n.GUARD+EXTRA+variant+["partial"])
 
 
 def interval(generations,ns):
@@ -34,6 +35,8 @@ def audit(rows):
     for r in rows:
         check(r["partial"] in (0,1) and r["partial"]==rows[0]["partial"],"permission")
         prune = "cut_required" in r
+        if "rerouted" in r:
+            check(r["rerouted"]==r["mode"]*(232848,231568)[r["prep"]],"ingress assignment")
         cut,opt = r.get("cut_required",0),r.get("cut_optional",0)
         missing = r["source_missing"]+r["source_failed"]
         check(0<=r["absent"]-cut<=missing<=450000-r["required"]-opt+r["absent"]-cut,"first hop")
@@ -54,7 +57,7 @@ def audit(rows):
         check(r["miss_timely"]==r["miss_late_call"]==0,"streak contains success")
         for prefix,length in (("w_",90),("miss_",size)):
             check(sum(r[prefix+k] for k in BINS)==length,"bins")
-        traced = prune or r["mode"]
+        traced = prune or "rerouted" in r or r["mode"]
         for prefix in ("","w_","miss_"):
             check(r[prefix+"packed_late"]+r[prefix+"after_pack"]==
                   traced*r[prefix+"late_input"],"pack split")

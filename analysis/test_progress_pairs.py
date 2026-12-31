@@ -5,6 +5,17 @@ import progress_pairs as p
 
 
 class ProgressTests(unittest.TestCase):
+    def test_ingress_paths_and_measurement_stay_paired(self):
+        for kind in ("full","access"):
+            rows = p.read(Path(__file__).with_name("ingress-"+kind+"-windows.csv"))
+            self.assertEqual(len(p.audit(rows)),12)
+            for index,field,value in ((1,"rerouted",0),(0,"rerouted",1),(1,"rerouted",231568),
+                                      (0,"pack_gap_ns",0),(0,"w_packed_late",91)):
+                altered = list(rows)
+                altered[index] = dict(rows[index],**{field:value})
+                with self.subTest(field=field),self.assertRaises(ValueError):
+                    p.audit(altered)
+
     def test_deliberate_skips_cannot_count_as_success_or_network_loss(self):
         for kind in ("full","access"):
             path = Path(__file__).with_name("prune-"+kind+"-windows.csv")
