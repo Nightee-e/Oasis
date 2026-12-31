@@ -2,6 +2,10 @@
 
 Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://github.com/Nightee-e/Oasis/issues) 里讨论任务和确认收件。
 
+**优先复用。** 先写清玩家要看到的效果，查成熟项目和已有依赖，能直接接入的先用原版。只有现成方案覆盖不了的部分才自行实现，仍优先用成熟组件。
+
+[用 Zenoh 恢复舞台更新](analysis/zenoh-recovery.md) 直接调用官方缓存和补取接口。Windows 本机两条 QUIC 路径上，主路停发或关闭时共 64 份更新都在 50 ms 内收到。还未测受限上行和跨机表现。
+
 [12 月 31 日双机验收](analysis/lan-31.md) 已于 11:55 结束。两端完成双向 UDP 与 QUIC、世界状态故障恢复、单路与双路停发、限速及采样时序对照。两个世界均在 Windows 托管。
 
 [舞台转发交接](analysis/handoff.md) 在 Windows 本机用五条 QUIC 连接检查谁的好友动作会迟到。[拆分双发与 Core 出口对照](analysis/handoff-split.md) 核对单边停发和接收端信息年龄。[主备分工](analysis/stage-reserve.md)与[分批交接](analysis/stage-waves.md)给出不同设备配额下的容量与具体分配。
