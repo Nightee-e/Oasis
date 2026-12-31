@@ -15,12 +15,22 @@ def require(ok, reason):
 def pair(rows):
     sides = {r["role"]: r for r in rows}
     require(len(rows) == 2 and set(sides) == {"mac", "win"}, "require both distinct peers")
+    slow = rows[0].get("mode") == "slow"
+    phases = [("2a", 8), ("5", 20), ("10", 40), ("2b", 8)] if slow else PHASES
     out = []
     for role, other in (("mac", "win"), ("win", "mac")):
         r = sides[role]
         require(r["scope"] == "paired-iroh" and r["invalid"] == 0, "unpaired or invalid trial")
-        require(len(r["phases"]) == len(PHASES), "phases")
-        for i, (hz, planned) in enumerate(PHASES):
+        require((r.get("mode") == "slow") == slow, "different modes")
+        require(len(r["phases"]) == len(phases), "phases")
+        if slow:
+            rec = r["freshness"]
+            got = sum(p["received"] for p in r["phases"])
+            require(rec["advanced"]+rec["obsolete"] == got, "refresh counts")
+            require(0 <= rec["tail_missing"] <= 76-got, "tail count")
+            if rec["advanced"] >= 2:
+                require(0 <= rec["gap_p95_us"] <= rec["gap_max_us"], "gap")
+        for i, (hz, planned) in enumerate(phases):
             p = r["phases"][i]
             received = sides[other]["phases"][i]["received"]
             require((p["hz"], p["planned"]) == (hz, planned), "wrong sequence")

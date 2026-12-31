@@ -64,7 +64,11 @@ def take_key(name):
     return iroh.SecretKey.from_bytes(raw[-64:-32]), PrivateKey(raw[-32:])
 
 
-def plan():
+def plan(slow=False):
+    if slow:
+        return [(name, block*4*NS+j*NS//rate)
+                for block, (name, rate) in enumerate((("2a", 2), ("5", 5), ("10", 10), ("2b", 2)))
+                for j in range(4*rate)]
     slots = schedule()
     entries = [("warm", i*NS//8) for i in range(8)]
     for j, hz in enumerate((34, 45, 90)):
@@ -89,7 +93,7 @@ def quantile(values, pct):
 
 def summary(entries, sent, recv, ack, duplicate, invalid):
     phases = []
-    for hz in ("warm", "34", "45", "90"):
+    for hz in dict.fromkeys(h for h, _ in entries):
         group = [i for i, (h, _) in enumerate(entries) if h == hz]
         done = [i for i in group if i in ack]
         rtt = [ack[i][0]-sent[i][0] for i in done]
@@ -106,14 +110,31 @@ def summary(entries, sent, recv, ack, duplicate, invalid):
     return dict(phases=phases, duplicates=duplicate, invalid=invalid)
 
 
+def freshness(entries, receipts):
+    # Receipt times and offsets live in different clocks. Only compare intervals.
+    newest = -1
+    good = []
+    for i, at in receipts.items():
+        if i > newest:
+            good.append((i, at))
+            newest = i
+    gaps = [b-a for (_, a), (_, b) in zip(good, good[1:])]
+    shifts = [at-entries[i][1] for i, at in good]
+    return dict(advanced=len(good), obsolete=len(receipts)-len(good),
+                tail_missing=len(entries)-1-newest, gap_max_us=quantile(gaps, 100),
+                gap_p95_us=quantile(gaps, 95),
+                delay_range_us=(max(shifts)-min(shifts)+999)//1000 if shifts else None)
+
+
 async def run_pair(conn, expected, side, scope):
     require(conn.remote_id().to_bytes() == expected.to_bytes() and conn.alpn() == ALPN,
             "wrong peer or protocol")
     require((conn.max_datagram_size() or 0) >= HEAD.size+412, "MTU")
     here = samples(ROLES[side])
     there = samples(ROLES[1-side])
-    entries = plan()
-    sent, ack, seen = {}, {}, set()
+    slow = ALPN.endswith(b"/slow")
+    entries = plan(slow)
+    sent, ack, seen = {}, {}, {}
     invalid = duplicate = 0
 
     async def read():
@@ -132,7 +153,7 @@ async def run_pair(conn, expected, side, scope):
                 if i in seen:
                     duplicate += 1
                 else:
-                    seen.add(i)
+                    seen[i] = now
                     conn.send_datagram(HEAD.pack(b"A", which, i))
             elif kind == b"A" and which == side and len(data) == HEAD.size and i in sent:
                 if i in ack:
@@ -152,7 +173,7 @@ async def run_pair(conn, expected, side, scope):
             route = selected(conn)
             sent[i] = (CLOCK(), due, route)
             conn.send_datagram(frame)
-        await asyncio.sleep(4 if side == 0 else 5)
+        await asyncio.sleep((12 if slow else 4)+side)
     finally:
         reader.cancel()
         try:
@@ -163,7 +184,10 @@ async def run_pair(conn, expected, side, scope):
             # The other side may finish draining first. Retain missing ACKs.
             if len(sent) != len(entries):
                 raise
-    return dict(scope=scope, role=ROLES[side], **summary(entries, sent, seen, ack, duplicate, invalid))
+    report = dict(scope=scope, role=ROLES[side], **summary(entries, sent, seen, ack, duplicate, invalid))
+    if slow:
+        report.update(mode="slow", freshness=freshness(entries, seen))
+    return report
 
 
 async def endpoint(secret, loop=False):
@@ -264,6 +288,9 @@ async def trial(args):
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:2] == ["--slow"]:
+            ALPN += b"/slow"
+            sys.argv.pop(1)
         if len(sys.argv) == 3 and sys.argv[1] == "prepare":
             make_key(sys.argv[2])
         else:
