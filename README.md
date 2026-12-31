@@ -6,7 +6,7 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 
 [Windows 双世界传送门](analysis/portal-desktop.md) 已在两个 Unity 窗口验证隔门互见、穿越后同室和一方退出。门面预览跟随另一侧的物理状态，目标关闭或返回意外世界时留在入口侧。两台设备分别托管仍待验证。
 
-[Windows 与 Mac 跨网实测](analysis/wan-pose.md) 已经通过 iroh 公共中继交换合成姿态。两端合计发出 354 份，对端收到 325 份。没有在预约后 50 ms 内收到的回执，仍不足以支持这条路径上的实时互动。
+[Windows 与 Mac 跨网实测](analysis/wan-pose.md) 通过 iroh 公共中继交换合成姿态。高速轮对端收到 325/354 份。两轮低速各收到 152/152 份，但都出现超过一秒没有新动作的间隔。三轮都没有在预约后 50 ms 内收到回执。下一步优先在局域网验证双端隔门互见和穿门后的连续性。
 
 [用 Zenoh 恢复舞台更新](analysis/zenoh-recovery.md) 直接调用官方缓存和补取接口。Windows 本机两条 QUIC 路径上，主路停发或关闭时共 64 份更新都在 50 ms 内收到。还未测受限上行和跨机表现。
 
