@@ -5,15 +5,22 @@ const ETA: i128 = 2_000;
 const LAPS: usize = 8;
 const TABLE: &str = include_str!("../slots.csv");
 pub(super) fn schedule() -> Vec<Slot> {
+    read_slots(TABLE)
+}
+pub(super) fn captures() -> Vec<Slot> {
+    read_slots(include_str!("../captures.csv"))
+}
+fn read_slots(table: &str) -> Vec<Slot> {
     let mut slots = Vec::new();
     for (segment, hz) in [35, 45, 80].into_iter().enumerate() {
         for lap in 0..LAPS {
             let base = ((segment * LAPS + lap) as u64) * NS;
             let begin = slots.len();
-            for row in TABLE.lines().skip(1) {
+            for row in table.lines().skip(1) {
                 let v: Vec<u64> = row.split(',').map(|k| k.parse().unwrap()).collect();
                 if v[0] == hz as u64 {
                     slots.push(Slot {
+                        shift: v.get(5).copied(),
                         hz,
                         segment,
                         width: 8,
@@ -87,6 +94,7 @@ pub(super) fn report(
     acks: &[AtomicU64],
     stamps: &[AtomicU64],
     received: &[AtomicU64],
+    prepared: &[u64],
 ) -> Result<()> {
     let mut events = Vec::new();
     for (index, &(_, _, s, accepted)) in times.iter().enumerate() {
@@ -118,12 +126,34 @@ pub(super) fn report(
                 .filter(|(i, _)| received[*i].load(Ordering::Acquire) != 0)
                 .count();
             let mut row = json!({"role":if auth.who==0{"mac"}else{"win"},"run":auth.run,
-       "protocol":if auth.mode==b'T'{"udp"}else{"quic"},"hz":list[0].1.hz,
+       "protocol":if matches!(auth.mode,b'T'|b'Y'){"udp"}else{"quic"},"hz":list[0].1.hz,
        "attempted":list.len(),"sent":sent,"received":seen,"ppm":rate,
        "eta_ns":rate.map(|_|ETA),"feasible":ranges.is_some()});
+            let shifted = list[0].1.shift.is_some();
+            if shifted {
+                row["ready1"] = json!(list
+                    .iter()
+                    .filter(
+                        |(i, s)| prepared[*i] <= start + s.sample_at + s.shift.unwrap() + 1_000_000
+                    )
+                    .count());
+                row["ready_slot"] = json!(list
+                    .iter()
+                    .filter(|(i, s)| prepared[*i] <= start + s.at)
+                    .count());
+                row["launch95_ns"] = json!(pct(
+                    list.iter()
+                        .map(|(i, s)| times[*i].2.saturating_sub(start + s.at))
+                        .collect(),
+                    95
+                ));
+            }
             if let Some(bounds) = &ranges {
                 let mut low = vec![0; LAPS * 90];
                 let mut high = low.clone();
+                let mut orig_low = low.clone();
+                let mut orig_high = low.clone();
+                let mut actual = [0usize; 2];
                 let mut ack = 0;
                 let mut slot = [0usize; 2];
                 let mut tail = [0usize; 2];
@@ -131,6 +161,8 @@ pub(super) fn report(
                 for &(i, s) in &list {
                     if times[i].3 && acks[i].load(Ordering::Acquire) == 0 {
                         high[s.cycle] = 1;
+                        orig_high[s.cycle] = 1;
+                        actual[1] += 1;
                         slot[1] += 1;
                         tail[1] += 1;
                     }
@@ -141,14 +173,25 @@ pub(super) fn report(
                         continue;
                     }
                     ack += 1;
-                    let deadline = (start + s.sample_at + 8_000_000) as i128 * SCALE;
+                    let nominal = (start + s.sample_at + 8_000_000) as i128 * SCALE;
+                    orig_low[s.cycle] = u16::from(hi <= nominal);
+                    orig_high[s.cycle] = u16::from(lo <= nominal);
+                    let deadline = nominal + s.shift.unwrap_or(0) as i128 * SCALE;
                     low[s.cycle] = u16::from(hi <= deadline);
                     high[s.cycle] = u16::from(lo <= deadline);
                     widths.push(((hi - lo + SCALE - 1) / SCALE) as u64);
                     for (j, t) in [hi, lo].into_iter().enumerate() {
+                        actual[j] +=
+                            usize::from(t <= (times[e.index].1 + 8_000_000) as i128 * SCALE);
                         slot[j] += usize::from(t <= (start + s.at + 8_000_000) as i128 * SCALE);
                         tail[j] += usize::from(t <= (e.s + 1_000_000) * SCALE);
                     }
+                }
+                if shifted {
+                    row["original8"] =
+                        json!([orig_low.iter().sum::<u16>(), orig_high.iter().sum::<u16>()]);
+                    row["original_floor90"] = json!([worst(&orig_low), worst(&orig_high)]);
+                    row["encode8"] = json!(actual);
                 }
                 row["ack"] = json!(ack);
                 row["sample8"] = json!([low.iter().sum::<u16>(), high.iter().sum::<u16>()]);
@@ -168,6 +211,33 @@ mod tests {
     use super::*;
     fn event(s: i128, u: i128, r: i128) -> Event {
         Event { index: 0, s, u, r }
+    }
+    #[test]
+    fn shifted_times() {
+        let new = captures();
+        let old = schedule();
+        assert_eq!(new.len(), 1280);
+        assert!(new
+            .windows(2)
+            .all(|w| w[0].at < w[1].sample_at + w[1].shift.unwrap()));
+        for (s, b) in new.into_iter().zip(old) {
+            assert_eq!(
+                (s.hz, s.at, s.group, s.cycle, s.sample_at),
+                (b.hz, b.at, b.group, b.cycle, b.sample_at)
+            );
+            let p = s.sample_at + s.shift.unwrap();
+            assert!(p + 1_000_000 <= s.at && s.at + 4768 + 6_039_320 <= p + 8_000_001);
+            let f = sample(s, 0);
+            assert_eq!(f.seq, sample(b, 0).seq);
+            assert_eq!(
+                f.micros,
+                (1 << 54)
+                    + s.group as u64 * 8 * 100_000_000
+                    + (p - s.segment as u64 * 8 * NS) / 1000
+            );
+            assert!(decode(s, &encode(s)));
+            assert!(!decode(s, &encode(b)));
+        }
     }
     #[test]
     fn unordered_and_equal() {
