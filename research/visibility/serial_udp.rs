@@ -66,6 +66,7 @@ enum Mode<'a> {
     Nested,
     Guard(&'a [u64], bool),
     Progress(&'a [u64], bool),
+    Prune(&'a [u64], bool),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -147,11 +148,21 @@ fn measure(
     policy: Policy,
     mode: Mode<'_>,
 ) -> Capture {
-    let (mode, progress) = match mode {
-        Mode::Progress(limits, on) => (Mode::Guard(limits, true), Some(on)),
-        _ => (mode, None),
+    let (mode, progress, prune) = match mode {
+        Mode::Progress(limits, on) => (Mode::Guard(limits, true), Some(on), None),
+        Mode::Prune(limits, on) => (Mode::Guard(limits, true), Some(true), Some(on)),
+        _ => (mode, None, None),
     };
     let record_pack = progress == Some(true);
+    let mut cutoff = Vec::new();
+    if prune.is_some() {
+        cutoff.resize(ALL, u64::MAX);
+        for j in jobs {
+            let slot = &mut cutoff[compact(j.id)];
+            assert_eq!(*slot, u64::MAX);
+            *slot = j.start;
+        }
+    }
     let grace = if matches!(
         mode,
         Mode::Grace(true) | Mode::Loss | Mode::Nested | Mode::Guard(..)
@@ -189,12 +200,20 @@ fn measure(
             let mut failed = 0;
             let mut bytes = [0; 412];
             let mut packed = Vec::with_capacity(if record_pack { ALL / 2 } else { 0 });
+            let mut work = Vec::with_capacity(if prune.is_some() { ALL / 2 } else { 0 });
             assert!(clock() < udp::tick(0) - 9 * TICK);
             for c in 0..FRAMES {
                 let raw = &frames[c * K * 8..(c + 1) * K * 8];
                 for g in (lane..K).step_by(2) {
                     let nominal = c * 100 + usize::from(m.phase[g]);
-                    wait(udp::tick(nominal) - 9 * TICK);
+                    let enter = wait(udp::tick(nominal) - 9 * TICK);
+                    if prune == Some(true)
+                        && nested_udp::progress_udp::expired(enter, cutoff[g * FRAMES + c])
+                    {
+                        work.push((enter, 0));
+                        packed.push(0);
+                        continue;
+                    }
                     frame_udp::write(&mut bytes, g, 50, raw, true);
                     bytes[8..12].copy_from_slice(&(c as u32).to_le_bytes());
                     if record_pack {
@@ -204,11 +223,14 @@ fn measure(
                         Ok(n) => assert_eq!(n, bytes.len()),
                         Err(_) => failed += 1,
                     }
+                    if prune.is_some() {
+                        work.push((enter, clock()));
+                    }
                 }
             }
             done.store(true, Ordering::Release);
             let seen = reader.join().unwrap();
-            (failed, seen.iter().filter(|&&x| x != 0).count(), packed)
+            (failed, seen.iter().filter(|&&x| x != 0).count(), packed, work)
         })
     };
 
@@ -400,11 +422,23 @@ fn measure(
             impact.push(risks);
             impact.extend(counters);
             if progress.is_some() {
-                impact.extend([failed, missing]);
+                let ingress = prune.map(|enabled| {
+                    nested_udp::progress_udp::ingress(
+                        jobs, limits, &fate, enabled,
+                        sources.each_ref().map(|v| (v.2.as_slice(), v.3.as_slice())),
+                    )
+                });
+                // Receiver absences include deliberate skips. Count only
+                // genuine nonreceipts among packets actually sent.
+                let cuts = ingress.map_or(0, |v| v[0] + v[1]);
+                impact.extend([failed, missing - cuts]);
                 impact.extend(nested_udp::progress_udp::detail(
                     jobs, limits, &fate, &ready, &stamps,
                     sources.each_ref().map(|v| v.2.as_slice()), &sinks,
                 ));
+                if let Some(extra) = ingress {
+                    impact.extend(extra);
+                }
             }
         }
         return Capture {

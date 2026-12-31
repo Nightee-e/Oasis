@@ -9,7 +9,7 @@ pub(in super::super) const EXTRA: &str = concat!(
     "pack_gap_ns,ready_gap_ns,release_gap_ns,call_gap_ns,decode_gap_ns,",
     "miss_group,miss_first,miss_len,miss_span_ns,gap_group,gap_before,gap_after,gap_ns,",
     "miss_unselected,miss_absent,miss_late_input,miss_gate,miss_skipped,miss_failed,",
-    "miss_late_call,miss_lost,miss_late_decode,miss_timely,miss_packed_late,miss_after_pack,partial"
+    "miss_late_call,miss_lost,miss_late_decode,miss_timely,miss_packed_late,miss_after_pack"
 );
 
 fn pack_index(id: usize) -> usize {
@@ -133,7 +133,70 @@ pub(in super::super) fn detail(
     out
 }
 
-pub(crate) fn run(input: &Path, prior: &Path, root: &Path, partial: bool) {
+const PRUNE: &str = concat!(
+    ",cut_required,cut_optional,before_late,queued_late,in_pack_late,after_pack_loss,",
+    "resume_gap_ns,pack_max_ns,send_max_ns"
+);
+
+pub(in super::super) fn expired(enter: u64, start: u64) -> bool {
+    enter > start
+}
+
+fn resume_delay(previous: u64, nominal: u64, enter: u64) -> u64 {
+    enter - previous.max(nominal)
+}
+
+type Work<'a> = (&'a [u64], &'a [(u64, u64)]);
+
+pub(in super::super) fn ingress(
+    jobs: &[Job],
+    limits: &[u64],
+    fate: &[Fate],
+    enabled: bool,
+    lanes: [Work<'_>; 2],
+) -> [usize; 9] {
+    let mut row = [0; 9];
+    for (job, &limit) in jobs.iter().zip(limits) {
+        let (packed, work) = lanes[udp::lane(job.id, 2)];
+        let k = pack_index(job.id);
+        let (enter, ret) = work[k];
+        let at = packed[k];
+        let previous = if k == 0 {
+            0
+        } else {
+            work[k - 1].0.max(work[k - 1].1)
+        };
+        let nominal = job.due - 72 * TICK;
+        let delay = resume_delay(previous, nominal, enter);
+        row[6] = row[6].max((delay / NS) as usize);
+        let state = fate[compact(job.id)];
+        let late = expired(enter, job.start);
+        assert_eq!(ret == 0, enabled && late);
+        if ret == 0 {
+            assert!(at == 0 && state == Fate::Absent);
+            row[usize::from(limit != 0)] += 1;
+        } else {
+            assert!(enter <= at && at <= ret);
+            row[7] = row[7].max(((at - enter) / NS) as usize);
+            row[8] = row[8].max(((ret - at) / NS) as usize);
+        }
+        if limit == 0 {
+            if late {
+                assert!(matches!(state, Fate::Absent | Fate::LateInput));
+                row[2] += 1;
+                row[3] += usize::from(previous > job.start);
+            } else if at > job.start {
+                assert!(matches!(state, Fate::Absent | Fate::LateInput));
+                row[4] += 1;
+            } else if matches!(state, Fate::Absent | Fate::LateInput) {
+                row[5] += 1;
+            }
+        }
+    }
+    row
+}
+
+pub(crate) fn run(input: &Path, prior: &Path, root: &Path, partial: bool, prune: bool) {
     let (m, _) = load(input);
     let cases = [0, 1].map(|p| {
         let [required, mixed, full] = plans(prior, root, &m, p);
@@ -147,7 +210,8 @@ pub(crate) fn run(input: &Path, prior: &Path, root: &Path, partial: bool) {
     });
     let packets = udp::packets();
     let frames = frames();
-    println!("{HEADER}{GUARD}{EXTRA}");
+    let columns = format!("{GUARD}{EXTRA}{},partial", if prune { PRUNE } else { "" });
+    println!("{HEADER}{columns}");
     for trial in 0..6 {
         for prep in [trial % 2, 1 - trial % 2] {
             let (jobs, keep, bounds) = &cases[prep];
@@ -161,13 +225,14 @@ pub(crate) fn run(input: &Path, prior: &Path, root: &Path, partial: bool) {
                     &packets,
                     2,
                     Policy::Skip,
-                    Mode::Progress(bounds, v == 1),
+                    if prune {
+                        Mode::Prune(bounds, v == 1)
+                    } else {
+                        Mode::Progress(bounds, v == 1)
+                    },
                 );
                 c.impact.push(usize::from(partial));
-                assert_eq!(
-                    c.impact.len(),
-                    GUARD.matches(',').count() + EXTRA.matches(',').count()
-                );
+                assert_eq!(c.impact.len(), columns.matches(',').count());
                 c
             });
             report(trial, prep, pair, captures, keep);
@@ -178,6 +243,21 @@ pub(crate) fn run(input: &Path, prior: &Path, root: &Path, partial: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prune_only_after_an_assigned_start() {
+        assert!(!expired(99, 100));
+        assert!(!expired(100, 100));
+        assert!(expired(101, 100));
+        assert!(!expired(101, u64::MAX));
+    }
+
+    #[test]
+    fn deduct_idle_time_and_previous_work_only_once() {
+        assert_eq!(resume_delay(50, 100, 103), 3);
+        assert_eq!(resume_delay(110, 100, 113), 3);
+        assert_eq!(resume_delay(100, 100, 100), 0);
+    }
 
     #[test]
     fn no_gap_between_lanes_or_across_group_edges() {
