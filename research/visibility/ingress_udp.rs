@@ -105,6 +105,32 @@ mod tests {
     }
 
     #[test]
+    fn prune_follows_reassigned_predecessor_and_scheduled_wait() {
+        let mut plan = Launches::empty(4);
+        plan.push(1, 0, 2, 10);
+        plan.push(1, 0, 0, 50);
+        let job = Job {
+            id: 0,
+            gate: 0,
+            ready: 0,
+            start: 52 * NS,
+            due: 72 * TICK,
+        };
+        let row = nested_udp::progress_udp::ingress(
+            &[job],
+            &[0],
+            &[Fate::Absent],
+            true,
+            [
+                (&[], &[]),
+                (&[15 * NS, 0], &[(10 * NS, 20 * NS), (53 * NS, 0)]),
+            ],
+            Some(&plan),
+        );
+        assert_eq!(row, [1, 0, 1, 0, 0, 0, 3, 0, 0]);
+    }
+
+    #[test]
     #[should_panic]
     fn reject_duplicate_identity_even_if_rerouted() {
         let mut plan = Launches::empty(4);

@@ -167,11 +167,21 @@ pub(in super::super) fn ingress(
     fate: &[Fate],
     enabled: bool,
     lanes: [Work<'_>; 2],
+    order: Option<&ingress_udp::Launches>,
 ) -> [usize; 9] {
     let mut row = [0; 9];
     for (job, &limit) in jobs.iter().zip(limits) {
-        let (packed, work) = lanes[udp::lane(job.id, 2)];
-        let k = pack_index(job.id);
+        let (lane, k, nominal) = if let Some(plan) = order {
+            let rank = plan.position(job.id);
+            (rank % 2, rank / 2, plan.lanes[rank % 2][rank / 2].2 * NS)
+        } else {
+            (
+                udp::lane(job.id, 2),
+                pack_index(job.id),
+                job.due - 72 * TICK,
+            )
+        };
+        let (packed, work) = lanes[lane];
         let (enter, ret) = work[k];
         let at = packed[k];
         let previous = if k == 0 {
@@ -179,7 +189,7 @@ pub(in super::super) fn ingress(
         } else {
             work[k - 1].0.max(work[k - 1].1)
         };
-        let nominal = job.due - 72 * TICK;
+        assert!(enter >= nominal.max(previous));
         let delay = resume_delay(previous, nominal, enter);
         row[6] = row[6].max((delay / NS) as usize);
         let state = fate[compact(job.id)];
@@ -209,6 +219,29 @@ pub(in super::super) fn ingress(
     row
 }
 
+// Same order as the eight mandatory counts in HEADER. Rows refer to
+// the original order even in trials that measure the new order first.
+fn transitions(base: &[Fate], current: &[Fate], keep: &[bool]) -> [usize; 64] {
+    let stage = |f| match f {
+        Fate::Absent => 0,
+        Fate::LateInput => 1,
+        Fate::Gate => 2,
+        Fate::Skipped => 3,
+        Fate::Failed => 4,
+        Fate::Lost => 5,
+        Fate::LateDecode => 6,
+        Fate::Timely => 7,
+        _ => unreachable!(),
+    };
+    let mut counts = [0; 64];
+    for (i, &required) in keep.iter().enumerate() {
+        if required {
+            counts[8 * stage(base[i]) + stage(current[i])] += 1;
+        }
+    }
+    counts
+}
+
 pub(crate) fn run(
     input: &Path,
     prior: &Path,
@@ -231,21 +264,23 @@ pub(crate) fn run(
     });
     let packets = udp::packets();
     let frames = frames();
-    let more = if prune {
-        PRUNE
-    } else if launches.is_some() {
-        ",rerouted"
-    } else {
-        ""
-    };
-    let columns = format!("{GUARD}{EXTRA}{more},partial");
-    println!("{HEADER}{columns}");
+    let more = if prune { PRUNE } else { "" };
+    let moved = if launches.is_some() { ",rerouted" } else { "" };
+    let columns = format!("{GUARD}{EXTRA}{more}{moved},partial");
+    let combined = prune && launches.is_some();
+    let mut header = format!("{HEADER}{columns}");
+    if combined {
+        for k in 0..64 {
+            header.push_str(&format!(",x_{}_{}", k / 8, k % 8));
+        }
+    }
+    println!("{header}");
     for trial in 0..6 {
         for prep in [trial % 2, 1 - trial % 2] {
             let (jobs, keep, bounds, orders) = &cases[prep];
             let first = (trial + prep) % 2;
             let pair = [first, 1 - first];
-            let captures = pair.map(|v| {
+            let mut captures = pair.map(|v| {
                 let mut c = measure(
                     &m,
                     jobs,
@@ -254,7 +289,7 @@ pub(crate) fn run(
                     2,
                     Policy::Skip,
                     if let Some(plans) = orders {
-                        Mode::Ordered(bounds, &plans[v])
+                        Mode::Ordered(bounds, &plans[v], prune)
                     } else if prune {
                         Mode::Prune(bounds, v == 1)
                     } else {
@@ -268,6 +303,12 @@ pub(crate) fn run(
                 assert_eq!(c.impact.len(), columns.matches(',').count());
                 c
             });
+            if combined {
+                for i in 0..2 {
+                    let counts = transitions(&captures[first].fate, &captures[i].fate, keep);
+                    captures[i].impact.extend(counts);
+                }
+            }
             report(trial, prep, pair, captures, keep);
         }
     }
@@ -276,6 +317,18 @@ pub(crate) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transition_matrix_uses_mandatory_ids_in_baseline_order() {
+        use Fate::*;
+        let old = [Timely, LateDecode, Absent, Gate, Timely];
+        let new = [Skipped, Timely, Lost, Timely, Timely];
+        let row = transitions(&old, &new, &[true, true, true, false, true]);
+        assert_eq!(row.iter().sum::<usize>(), 4);
+        for (i, j) in [(7, 3), (6, 7), (0, 5), (7, 7)] {
+            assert_eq!(row[8 * i + j], 1);
+        }
+    }
 
     #[test]
     fn prune_only_after_an_assigned_start() {

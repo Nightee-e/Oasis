@@ -5,6 +5,25 @@ import progress_pairs as p
 
 
 class ProgressTests(unittest.TestCase):
+    def test_transition_counts_match_both_margins_and_matched_ids(self):
+        base = dict(zip(p.STAGES,[2,0,0,3,0,0,0,5]))
+        moved = dict(base,absent=1,skipped=2,main8=7,gain8=3,drop8=1)
+        for field in p.CROSS:
+            moved[field] = 0
+        moved.update(x_0_7=2,x_3_3=2,x_3_7=1,x_7_0=1,x_7_7=4)
+        p.verify_transitions(base,moved)
+        for bad in (dict(gain8=2),dict(drop8=0),dict(x_0_7=1,x_3_7=2),
+                    dict(x_7_0=0,x_7_3=1)):
+            with self.assertRaises(ValueError):
+                p.verify_transitions(base,dict(moved,**bad))
+
+    def test_both_ingress_orders_skip_late_arrivals(self):
+        rows = p.read(Path(__file__).with_name("prune-full-windows.csv"))
+        for row in rows:
+            row["rerouted"] = row["mode"]*(232848,231568)[row["prep"]]
+        with self.assertRaisesRegex(ValueError,"skips"):
+            p.audit(rows)
+
     def test_ingress_paths_and_measurement_stay_paired(self):
         for kind in ("full","access"):
             rows = p.read(Path(__file__).with_name("ingress-"+kind+"-windows.csv"))

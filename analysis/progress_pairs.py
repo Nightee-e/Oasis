@@ -15,13 +15,28 @@ EXTRA = ("source_failed source_missing w_group w_first".split()+["w_"+b for b in
          ["miss_"+b for b in BINS]+["miss_packed_late","miss_after_pack"])
 PRUNE = ("cut_required cut_optional before_late queued_late in_pack_late after_pack_loss "
          "resume_gap_ns pack_max_ns send_max_ns").split()
+STAGES = n.FIELDS[5:13]
+CROSS = [f"x_{i}_{j}" for i in range(8) for j in range(8)]
 
 
 def read(path):
     with path.open(encoding="ascii") as stream:
         header = stream.readline()
-    variant = PRUNE if ",cut_required," in header else ["rerouted"] if ",rerouted," in header else []
-    return n.base["read"](path,n.FIELDS+n.GUARD+EXTRA+variant+["partial"])
+    variant = PRUNE if ",cut_required," in header else []
+    if ",rerouted," in header:
+        variant = variant+["rerouted"]
+    cross = CROSS if "rerouted" in variant and "cut_required" in variant else []
+    return n.base["read"](path,n.FIELDS+n.GUARD+EXTRA+variant+["partial"]+cross)
+
+
+def verify_transitions(base,row):
+    for i,field in enumerate(STAGES):
+        check(sum(row[f"x_{i}_{j}"] for j in range(8))==base[field],"original count")
+        check(sum(row[f"x_{j}_{i}"] for j in range(8))==row[field],"current count")
+        if base is row:
+            check(row[f"x_{i}_{i}"]==base[field],"self comparison")
+    check(row["main8"]-row["x_7_7"]==row["gain8"] and
+          base["main8"]-row["x_7_7"]==row["drop8"],"changed IDs")
 
 
 def interval(generations,ns):
@@ -33,6 +48,8 @@ def interval(generations,ns):
 def audit(rows):
     pairs = n.audit(rows)
     for r in rows:
+        if CROSS[0] in r:
+            verify_transitions(pairs[r["trial"],r["prep"]][0],r)
         check(r["partial"] in (0,1) and r["partial"]==rows[0]["partial"],"permission")
         prune = "cut_required" in r
         if "rerouted" in r:
@@ -41,7 +58,9 @@ def audit(rows):
         missing = r["source_missing"]+r["source_failed"]
         check(0<=r["absent"]-cut<=missing<=450000-r["required"]-opt+r["absent"]-cut,"first hop")
         if prune:
-            check(cut==r["before_late"]*r["mode"] and opt<=r["optional"]*r["mode"],"skips")
+            enabled = "rerouted" in r or r["mode"]
+            check(cut==r["before_late"]*enabled and opt<=r["optional"]*enabled and
+                  opt+r["admitted_extra"]<=r["optional"],"skips")
             check(r["queued_late"]<=r["before_late"] and r["pack_max_ns"]>0 and
                   r["send_max_ns"]>0,"worker timing")
             check(r["before_late"]+r["in_pack_late"]+r["after_pack_loss"]==

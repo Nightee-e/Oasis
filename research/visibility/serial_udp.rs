@@ -69,7 +69,7 @@ enum Mode<'a> {
     Guard(&'a [u64], bool),
     Progress(&'a [u64], bool),
     Prune(&'a [u64], bool),
-    Ordered(&'a [u64], &'a ingress_udp::Launches),
+    Ordered(&'a [u64], &'a ingress_udp::Launches, bool),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -152,11 +152,11 @@ fn measure(
     mode: Mode<'_>,
 ) -> Capture {
     let order = match mode {
-        Mode::Ordered(_, plan) => Some(plan),
+        Mode::Ordered(_, plan, _) => Some(plan),
         _ => None,
     };
     let (mode, progress, prune) = match mode {
-        Mode::Ordered(limits, _) => (Mode::Guard(limits, true), Some(true), None),
+        Mode::Ordered(limits, _, prune) => (Mode::Guard(limits, true), Some(true), prune.then_some(true)),
         Mode::Progress(limits, on) => (Mode::Guard(limits, true), Some(on), None),
         Mode::Prune(limits, on) => (Mode::Guard(limits, true), Some(true), Some(on)),
         _ => (mode, None, None),
@@ -440,6 +440,7 @@ fn measure(
                     nested_udp::progress_udp::ingress(
                         jobs, limits, &fate, enabled,
                         sources.each_ref().map(|v| (v.2.as_slice(), v.3.as_slice())),
+                        order,
                     )
                 });
                 // Receiver absences include deliberate skips. Count only
