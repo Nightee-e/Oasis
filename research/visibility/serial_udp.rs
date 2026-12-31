@@ -58,12 +58,13 @@ fn before_seven(at: u64, due: u64) -> bool {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Mode {
+enum Mode<'a> {
     Base,
     Tail,
     Grace(bool),
     Loss,
     Nested,
+    Guard(&'a [u64], bool),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -129,6 +130,12 @@ fn diagnose(rows: &[Fate]) -> Diagnosis {
     d
 }
 
+struct Capture {
+    fate: Vec<Fate>,
+    seven: Vec<bool>,
+    impact: Vec<usize>,
+}
+
 fn measure(
     m: &Model,
     jobs: &[Job],
@@ -136,9 +143,12 @@ fn measure(
     packets: &[udp::Packet],
     lanes: usize,
     policy: Policy,
-    mode: Mode,
-) -> (Vec<Fate>, Vec<bool>) {
-    let grace = if matches!(mode, Mode::Grace(true) | Mode::Loss | Mode::Nested) {
+    mode: Mode<'_>,
+) -> Capture {
+    let grace = if matches!(
+        mode,
+        Mode::Grace(true) | Mode::Loss | Mode::Nested | Mode::Guard(..)
+    ) {
         TICK
     } else {
         WIDTH
@@ -235,16 +245,26 @@ fn measure(
         })
     };
 
+    let mut risks = 0usize;
     let (sources, sinks) = thread::scope(|s| {
         let sources = [0, 1].map(|i| s.spawn(move || source(i)));
         let sinks: Vec<_> = (0..lanes).map(|i| s.spawn(move || sink(i))).collect();
         assert!(clock() < udp::tick(0));
         let mut previous = 0;
-        for (job, out) in jobs.iter().zip(&release) {
+        for (i, (job, out)) in jobs.iter().zip(&release).enumerate() {
             wait(attempt(job, previous));
             let received = ready[compact(job.id)].load(Ordering::Acquire);
             let at = clock();
             let value = if permits(job, received, at, grace) {
+                if let Mode::Guard(limits, protect) = mode {
+                    if nested_udp::risky(limits[i], at) {
+                        risks += 1;
+                        if protect {
+                            out.store(DROP, Ordering::Release);
+                            continue;
+                        }
+                    }
+                }
                 previous = at;
                 at
             } else {
@@ -352,13 +372,27 @@ fn measure(
     let expired: usize = sinks.iter().map(|v| v.2).sum();
     let skipped = if policy == Policy::Skip { expired } else { 0 };
     let out_failed = passed - sent - skipped;
-    if mode == Mode::Nested {
+    if matches!(mode, Mode::Nested | Mode::Guard(..)) {
         assert!(policy == Policy::Skip);
         assert_eq!(
             skipped,
             fate.iter().filter(|&&v| v == Fate::Skipped).count()
         );
-        return (fate, seven);
+        let mut impact = Vec::new();
+        if let Mode::Guard(limits, protect) = mode {
+            let stamps: Vec<_> = release.iter().map(|x| x.load(Ordering::Acquire)).collect();
+            let counters = nested_udp::pressure(jobs, limits, &stamps, &fate);
+            if protect {
+                assert_eq!(counters[1], 0);
+            }
+            impact.push(risks);
+            impact.extend(counters);
+        }
+        return Capture {
+            fate,
+            seven,
+            impact,
+        };
     }
     if mode == Mode::Loss {
         let d = diagnose(&fate);
@@ -399,7 +433,11 @@ fn measure(
         print!("{expired},{skipped},");
     }
     println!("{lanes},{},{failed},{missing},{absent},{overdue},{late_input},{missed},{passed},{gate_floor},{out_failed},{tight},{lost},{late},{count},{min},{run},{final_floor},{groups79},{slack500}",jobs.len());
-    (fate, seven)
+    Capture {
+        fate,
+        seven,
+        impact: Vec::new(),
+    }
 }
 
 fn frames() -> Vec<Frame> {

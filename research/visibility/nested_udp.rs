@@ -131,16 +131,90 @@ const HEADER: &str = concat!(
     "main244,extra244,floor244,total244,main246,extra246,floor246,total246"
 );
 
-fn report(trial: usize, prep: usize, order: [usize; 3], captures: [(Vec<Fate>, Vec<bool>); 3]) {
-    let (base, base7) = &captures[order.iter().position(|&mode| mode == 0).unwrap()];
-    let required: Vec<_> = base.iter().map(|&x| x != Fate::Unselected).collect();
+// Zero denotes a required position. Each optional release must leave
+// one charge before the next mandatory completion, even across seconds.
+fn limits(jobs: &[Job], required: impl Fn(&Job) -> bool) -> Vec<u64> {
+    let mut next = u64::MAX;
+    let mut bounds = vec![0; jobs.len()];
+    for (j, bound) in jobs.iter().zip(&mut bounds).rev() {
+        if required(j) {
+            next = j.start;
+        } else {
+            *bound = next;
+        }
+    }
+    bounds
+}
+
+pub(super) fn risky(limit: u64, now: u64) -> bool {
+    limit != 0 && now > limit
+}
+
+// Keep all observed mandatory stamps fixed. Remove only the latest
+// optional predecessor from the spacing calculation, not from the run.
+pub(super) fn pressure(jobs: &[Job], limits: &[u64], stamps: &[u64], fate: &[Fate]) -> [usize; 8] {
+    let mut r = [0usize; 8];
+    let (mut last, mut required) = (0, 0);
+    for ((job, &limit), &at) in jobs.iter().zip(limits).zip(stamps) {
+        if limit == 0 {
+            let a = attempt(job, required).div_ceil(NS);
+            let b = attempt(job, last).div_ceil(NS);
+            if b > a {
+                let ns = (b - a) as usize;
+                r[1] += 1;
+                r[2] += ns;
+                r[3] = r[3].max(ns);
+                let x = fate[compact(job.id)];
+                if !matches!(x, Fate::Absent | Fate::LateInput) {
+                    r[4] += 1;
+                    let end = job.start + WIDTH + TICK;
+                    r[5] += usize::from(a * NS < end && b * NS >= end);
+                    r[6] += usize::from(
+                        before_seven(a * NS, job.due) && !before_seven(b * NS, job.due),
+                    );
+                    r[7] += usize::from(x == Fate::Gate);
+                }
+            }
+            if at != DROP {
+                required = at;
+            }
+        } else if at != DROP {
+            r[0] += 1;
+        }
+        if at != DROP {
+            last = at;
+        }
+    }
+    r
+}
+
+const GUARD: &str =
+    ",risks,admitted_extra,pushed,sum_ns,max_ns,pushed_ready,past_gate,past7,pushed_missed";
+
+fn report<const N: usize>(
+    trial: usize,
+    prep: usize,
+    order: [usize; N],
+    captures: [Capture; N],
+    required: &[bool],
+) {
+    let base = &captures[order.iter().position(|&mode| mode == 0).unwrap()];
     let n = required.iter().filter(|&&x| x).count();
-    let base8 = timely(base);
+    let base8 = mask(&timely(&base.fate), required);
+    let base7 = mask(&base.seven, required);
     let ok = groups(&base8);
-    for (mode, (fate, seven)) in order.into_iter().zip(&captures) {
+    for (
+        mode,
+        Capture {
+            fate,
+            seven,
+            impact,
+        },
+    ) in order.into_iter().zip(&captures)
+    {
         let mut counts = [0usize; 10];
         let mut optional = 0;
-        for (&x, &keep) in fate.iter().zip(&required) {
+        for (&x, &keep) in fate.iter().zip(required) {
             if keep {
                 assert!(x != Fate::Unselected && x != Fate::LateCall);
                 counts[x as usize] += 1;
@@ -149,8 +223,8 @@ fn report(trial: usize, prep: usize, order: [usize; 3], captures: [(Vec<Fate>, V
             }
         }
         let all = timely(fate);
-        let main = mask(&all, &required);
-        let main7 = mask(seven, &required);
+        let main = mask(&all, required);
+        let main7 = mask(seven, required);
         let eight = stats(&main);
         let early = stats(&main7);
         let total = stats(&all);
@@ -176,7 +250,7 @@ fn report(trial: usize, prep: usize, order: [usize; 3], captures: [(Vec<Fate>, V
             total[4],
         ]);
         row.extend(changes(&base8, &main));
-        row.extend(changes(base7, &main7));
+        row.extend(changes(&base7, &main7));
         row.extend(changes(&ok, &groups(&main)));
         for g in [244, 246] {
             let r = g * FRAMES..(g + 1) * FRAMES;
@@ -186,6 +260,7 @@ fn report(trial: usize, prep: usize, order: [usize; 3], captures: [(Vec<Fate>, V
             row.extend([got, quality(b).0 - got, floor(a), floor(b)]);
         }
         assert_eq!(row.len(), HEADER.split(',').count());
+        row.extend(impact);
         println!(
             "{}",
             row.iter()
@@ -196,14 +271,40 @@ fn report(trial: usize, prep: usize, order: [usize; 3], captures: [(Vec<Fate>, V
     }
 }
 
-pub(crate) fn run(input: &Path, prior: &Path, root: &Path) {
+pub(crate) fn run(input: &Path, prior: &Path, root: &Path, guard: bool) {
     let (m, _) = load(input);
     let jobs = [0, 1].map(|p| plans(prior, root, &m, p));
     let packets = udp::packets();
     let frames = frames();
-    println!("{HEADER}");
+    let required = jobs.each_ref().map(|modes| {
+        let mut mask = vec![false; ALL];
+        for j in &modes[0] {
+            mask[compact(j.id)] = true;
+        }
+        mask
+    });
+    println!("{HEADER}{}", if guard { GUARD } else { "" });
     for (trial, order) in ORDERS.into_iter().enumerate() {
         for prep in [trial % 2, 1 - trial % 2] {
+            if guard {
+                let plan = &jobs[prep][2];
+                let bounds = limits(plan, |j| required[prep][compact(j.id)]);
+                let first = (trial + prep) % 2;
+                let pair = [first, 1 - first];
+                let captures = pair.map(|v| {
+                    measure(
+                        &m,
+                        plan,
+                        &frames,
+                        &packets,
+                        2,
+                        Policy::Skip,
+                        Mode::Guard(&bounds, v == 1),
+                    )
+                });
+                report(trial, prep, pair, captures, &required[prep]);
+                continue;
+            }
             let captures = order.map(|mode| {
                 measure(
                     &m,
@@ -215,7 +316,7 @@ pub(crate) fn run(input: &Path, prior: &Path, root: &Path) {
                     Mode::Nested,
                 )
             });
-            report(trial, prep, order, captures);
+            report(trial, prep, order, captures, &required[prep]);
         }
     }
 }
@@ -223,6 +324,45 @@ pub(crate) fn run(input: &Path, prior: &Path, root: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn limit_is_next_required_start_including_equality() {
+        let jobs = [100, 200, 300, 400, 500].map(|n| Job {
+            id: 0,
+            start: n,
+            gate: 0,
+            ready: 0,
+            due: 0,
+        });
+        let keep = [true, false, false, true, false];
+        let bounds = limits(&jobs, |j| keep[j.start as usize / 100 - 1]);
+        assert_eq!(bounds, [0, 400, 400, 0, u64::MAX]);
+        assert!(!risky(0, 999));
+        assert!(!risky(400, 400));
+        assert!(risky(400, 401));
+    }
+
+    #[test]
+    fn impact_uses_only_the_last_real_release() {
+        let start = 2 * TICK;
+        let jobs = [start - WIDTH, start, start + WIDTH].map(|t| Job {
+            id: 0,
+            start: t,
+            gate: 0,
+            ready: 0,
+            due: (start + WIDTH).div_ceil(NS) * NS + 9 * TICK,
+        });
+        let stamps = [start.div_ceil(NS) * NS + 2 * NS, DROP, DROP];
+        let impact = pressure(&jobs, &[start, 0, 0], &stamps, &[Fate::Gate]);
+        assert_eq!(impact[0], 1);
+        assert_eq!(impact[1], 1);
+        assert!(impact[2] > 0 && impact[3] > 0);
+        assert_eq!(impact[4], 1);
+        assert_eq!(impact[5], 0);
+        assert_eq!(impact[6], 1);
+        assert_eq!(impact[7], 1);
+        let skipped = pressure(&jobs, &[start, 0, 0], &[DROP, DROP, DROP], &[Fate::Gate]);
+        assert_eq!(skipped, [0; 8]);
+    }
 
     #[test]
     fn every_order_once() {
