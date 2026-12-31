@@ -60,9 +60,38 @@ enum Change {
     Notice(usize, bool),
     Peer,
     Repair,
+    Rotate(usize, &'static str, usize),
+}
+
+fn rotations() -> Vec<Change> {
+    include_str!("../../../../analysis/source-rotation.csv")
+        .lines()
+        .skip(1)
+        .map(|row| {
+            let mut values = row.split(',');
+            Change::Rotate(
+                values.next().unwrap().parse().unwrap(),
+                values.next().unwrap(),
+                values.next().unwrap().parse().unwrap(),
+            )
+        })
+        .collect()
 }
 
 impl Change {
+    fn cut(self) -> u64 {
+        match self {
+            Self::Rotate(f, _, _) => f as u64 * TICK,
+            _ => CUT,
+        }
+    }
+    fn notice(self) -> Option<usize> {
+        match self {
+            Self::Rotate(f, _, _) => Some(f + 4),
+            Self::Notice(t, _) => Some(t),
+            _ => None,
+        }
+    }
     fn masks(self, via: bool, g: usize, observed: u64) -> [u8; 5] {
         if !(80..96).contains(&g) {
             return lanes(via, g);
@@ -70,6 +99,11 @@ impl Change {
         let promoted = [0, 1, 0, 1, 2];
         match self {
             Self::Exclusive => [0, 1, 0, 0, 3],
+            Self::Rotate(_, targets, _) => match targets.as_bytes()[g - 80] {
+                b'A' => [1, 0, 0, 1, 2],
+                b'B' => promoted,
+                _ => unreachable!(),
+            },
             Self::Notice(at, _) if g >= at => promoted,
             Self::Peer | Self::Repair if observed > 0 => promoted,
             _ => lanes(via, g),
@@ -82,6 +116,7 @@ impl Change {
         match self {
             Self::Notice(at, true) => g >= 88 && g + 1 == at,
             Self::Repair => (80..96).contains(&g),
+            Self::Rotate(_, _, prior) => prior > 0 && g == prior,
             _ => false,
         }
     }
@@ -105,6 +140,24 @@ impl Standby {
     fn promote(&mut self, now: u64) -> Option<(usize, Vec<u8>)> {
         self.observed = now;
         self.pending.take()
+    }
+}
+
+#[test]
+fn rotation_cannot_observe_outage_early() {
+    let cases = rotations();
+    assert_eq!(cases.len(), 13);
+    for (k, change) in cases.into_iter().enumerate() {
+        let f = k + 80;
+        assert_eq!(change.cut(), f as u64 * TICK);
+        for g in 80..96 {
+            let m = change.masks(true, g, 0);
+            assert_eq!(m[0], u8::from(g < f + 4 && g % 2 == 0));
+            assert_eq!(m[0] + m[1], 1);
+            assert_eq!(m[2], 0);
+        }
+        assert_eq!(change.replay(f + 3, (f + 4) as u64 * TICK), f % 2 == 1);
+        assert_eq!(change.masks(true, 96, 0), [0, 1, 0, 0, 3]);
     }
 }
 
@@ -226,12 +279,16 @@ impl Stage {
                 let at = elapsed(self.start);
                 let status = if !self.fault.permits(node, e, at) {
                     "denied"
-                } else if !self.change.remote() && self.fault.closed(e) && at >= CUT {
+                } else if !self.change.remote() && self.fault.closed(e) && at >= self.change.cut() {
                     "closed"
                 } else {
                     match self.links[e][dir].1.send_datagram(data.into()) {
                         Ok(()) => "queued",
-                        Err(_) if self.fault.closed(e) && elapsed(self.start) >= CUT => "closed",
+                        Err(_)
+                            if self.fault.closed(e) && elapsed(self.start) >= self.change.cut() =>
+                        {
+                            "closed"
+                        }
                         Err(err) => panic!("{err}"),
                     }
                 };
@@ -250,7 +307,7 @@ impl Stage {
         let mut acks = Vec::new();
         while let Ok(msg) = tokio::time::timeout_at(deadline, conn.read_datagram()).await {
             let Ok(msg) = msg else {
-                assert!(self.fault.closed(e) && elapsed(self.start) >= CUT);
+                assert!(self.fault.closed(e) && elapsed(self.start) >= self.change.cut());
                 if self.change.remote() && matches!((e, side), (0, 0) | (2, 1)) {
                     // Only the surviving S or B can observe the remote close.
                     assert!(matches!(
@@ -275,6 +332,7 @@ impl Stage {
                     self.change.masks(true, g, 1)[e]
                 }
                 Change::Notice(t, true) if g + 1 == t && e == 1 => 1,
+                Change::Rotate(_, _, prior) if prior > 0 && g == prior && e == 1 => 1,
                 _ => 0,
             };
             assert!(g < 160 && (expected | alternate) & (1 << (i % 2)) != 0);
@@ -286,7 +344,7 @@ impl Stage {
             assert_eq!((kind, p.len()), (b'D', 160));
             received.push((i, at));
             if conn.send_datagram(auth.seal(b'A', i, &[]).into()).is_err() {
-                assert!(self.fault.closed(e) && elapsed(self.start) >= CUT);
+                assert!(self.fault.closed(e) && elapsed(self.start) >= self.change.cut());
             }
             let mut inbox = self.inbox[here][dir].lock().unwrap();
             if let Some(old) = &inbox[g] {
@@ -374,7 +432,7 @@ async fn trial(via: bool, fault: Fault, rates: [u64; 4], change: Change) {
     for (at, is_stage, i) in events {
         wait_until(base, offset + at);
         if is_stage {
-            if at == CUT {
+            if at == change.cut() {
                 for (e, link) in stage.links.iter().enumerate() {
                     if fault.closed(e) {
                         for (side, (_, conn)) in link.iter().enumerate() {
@@ -385,7 +443,7 @@ async fn trial(via: bool, fault: Fault, rates: [u64; 4], change: Change) {
                     }
                 }
             }
-            if matches!(change,Change::Notice(t,_) if i==t) {
+            if change.notice() == Some(i) {
                 let now = elapsed(start);
                 for state in &stage.standby {
                     state.lock().unwrap().promote(now);
@@ -451,7 +509,8 @@ async fn trial(via: bool, fault: Fault, rates: [u64; 4], change: Change) {
     println!(
         "source {}",
         json!({"via":via,"fault":format!("{fault:?}"),"kib":kib,
-        "change":format!("{change:?}"),"observed":stage.standby.each_ref().map(|t|t.lock().unwrap().observed),
+        "change":if matches!(change,Change::Rotate(..)){"Rotate".to_string()}else{format!("{change:?}")},
+        "cut_ns":change.cut(),"observed":stage.standby.each_ref().map(|t|t.lock().unwrap().observed),
         "generated":generated,"attempts":*stage.attempts.lock().unwrap(),"ends":ends,"costs":costs})
     );
     for (ep, _) in stage.links.iter().chain(&friends).flatten() {
@@ -499,6 +558,14 @@ async fn recovery_loopback() {
 async fn repair_loopback() {
     use Change::*;
     for change in [Peer, Repair, Repair, Peer, Repair, Peer, Peer, Repair] {
+        trial(true, Fault::Down, [40, 80, 80, 80], change).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "13 withdrawal times, S alternates between two pre-authorized proxies"]
+async fn rotate_loopback() {
+    for change in rotations() {
         trial(true, Fault::Down, [40, 80, 80, 80], change).await;
     }
 }

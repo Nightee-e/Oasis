@@ -27,12 +27,12 @@ def plan(via, g, exclusive=False):
             for lane,path in enumerate(paths) for u,v in zip(path,path[1:])}
 
 
-def policy(fault, e, sender, ns):
-    if fault=="Revoke" and sender==A and ns>=CUTS[1]:
+def policy(fault, e, sender, ns, cut=CUTS[1]):
+    if fault=="Revoke" and sender==A and ns>=cut:
         return "denied"
     if A in LINKS[e] and ns>=CUTS[2] or ns>=161*TICK:
         return "denied"
-    if ns>=CUTS[1] and (fault=="Edge" and LINKS[e]==(A,C) or fault=="Down" and A in LINKS[e]):
+    if ns>=cut and (fault=="Edge" and LINKS[e]==(A,C) or fault=="Down" and A in LINKS[e]):
         return "closed"
     return "queued"
 
@@ -41,8 +41,13 @@ def directions(r,d):
     ends = r["ends"]
     source, dest = (S,C) if d==0 else (C,S)
     change = r.get("change","Fixed")
+    cut = r.get("cut_ns",CUTS[1])
     notice = r.get("observed",[0,0])[d]
     previous = None
+    if change=="Rotate":
+        tick = cut//TICK+4
+        check(cut%TICK==0 and 84<=tick<=96 and tick*TICK<=notice<=r["generated"][tick][d],
+              "rotation notification")
     if change.startswith("Notice"):
         tick = int(change.split("(")[1].split(",")[0])
         check(tick in (88,89,92) and tick*TICK<=notice<=r["generated"][tick][d],"notice clock")
@@ -72,7 +77,19 @@ def directions(r,d):
         check(generated >= g*TICK, "source clock")
         arrivals[source,g] = [generated]
         hops = plan(r["via"],g,change=="Exclusive")
-        if notice and (80 if remote else 88)<=g<96:
+        if change=="Rotate" and 80<=g<96:
+            # C still sends one copy to each side. Only the selected proxy
+            # forwards it to S. No intermediate A-B hop in this trial.
+            side = 1 if g>=tick else g%2
+            hops = {(side,2*g),(3,2*g),(4,2*g+1)}
+            if g+1==tick and side==0:
+                ns,_ = attempts[1,2*g]
+                check(notice<=ns<(g+2)*TICK,"rotation repair window")
+                check(min(arrivals[B if d else S,g])<=notice,"uncached rotation")
+                hops.add((1,2*g))
+                previous = dict(generation=g,ready=True,replay=True,
+                                timely=bool(arrivals[dest,g] and min(arrivals[dest,g])<=generated+2*TICK))
+        elif notice and (80 if remote else 88)<=g<96:
             upstream = arrivals[B if d else S,g]
             direct = (1,2*g)
             backup = attempts.get(direct)
@@ -116,7 +133,7 @@ def directions(r,d):
             check((e,i) in attempts, "missing dispatch decision")
             ns,kind = attempts.pop((e,i))
             check(ns>=min(upstream), "forwarded before upstream receipt")
-            expected = policy(r["fault"],e,sender,ns)
+            expected = policy(r["fault"],e,sender,ns,cut)
             # A one-sided close can leave a peer able to enqueue before it learns.
             check(kind==expected or remote and expected=="closed" and kind=="queued",
                   "grant or closure")
@@ -139,7 +156,9 @@ def directions(r,d):
         peak = age([10**9 if t is None else (t+999)//1000 for t in elapsed])
     data = dict(hops=counts, missing=missing, late=late, age_us=peak)
     if notice:
-        data.update(notice_us=(notice-CUTS[1]+999)//1000,previous=previous)
+        data.update(notice_us=(notice-cut+999)//1000,previous=previous)
+    if change=="Rotate":
+        data["gaps"] = [i for i,t in enumerate(elapsed) if t is None]
     return data
 
 
@@ -178,6 +197,9 @@ def summary(r):
                 stage=stage,pose_late=poses,wire=wire)
     if r.get("change","Fixed")!="Fixed":
         data["change"] = r["change"]
+    if data.get("change")=="Rotate":
+        del data["via"]
+        data["outage"] = r["cut_ns"]//TICK
     return data
 
 

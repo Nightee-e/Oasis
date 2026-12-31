@@ -9,9 +9,36 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import source_handoff as sh
 import split_budget as sb
+import relay_guard as rg
 
 
 class Source(unittest.TestCase):
+    def test_renewal_not_required_for_early_outages(self):
+        fixed, q = rg.assumptions()
+        calendar = rg.Calendar.build(fixed, rg.ceildiv(rg.NS,40*1024), rg.BURST)
+        with (HERE/"source-rotation.csv").open(encoding="ascii") as stream:
+            plans = list(csv.DictReader(stream))
+        self.assertEqual([int(p["outage"]) for p in plans],list(range(80,93)))
+        path = HERE/"source-rotation-windows.jsonl"
+        results = [json.loads(line) for line in path.read_text(encoding="ascii").splitlines()]
+        for plan,row in zip(plans,results,strict=True):
+            f = int(plan["outage"])
+            self.assertEqual(f,row["outage"])
+            self.assertEqual(row["kib"],[40,80,80,80])
+            ts = rg.schedule(calendar,q,"rotate",4,(f,"A"),True)
+            self.assertTrue(all(t.sent and t.at==t.job.release for t in ts))
+            regular = "".join(t.job.relay for t in ts if not t.job.repair)
+            self.assertEqual(regular,"A"*80+plan["targets"]+"B"*64)
+            extra = [t.job.generation for t in ts if t.job.repair]
+            self.assertEqual(extra,[int(plan["repair"])] if plan["repair"]!="0" else [])
+            gaps,_ = rg.reception(ts,(f,"A"))
+            self.assertLessEqual(len(gaps),2)
+            for result in row["stage"]:
+                self.assertEqual(list(gaps),result["gaps"])
+                self.assertEqual(sum(result["late"]),0)
+                self.assertEqual(bool(result["previous"]), bool(extra))
+            self.assertEqual(sum(map(sum,row["pose_late"])),0)
+
     def test_recovery(self):
         def outcomes(name):
             path = HERE/f"source-{name}-windows.jsonl"

@@ -33,6 +33,18 @@
 
 S、B 各自只为补发保留最近一份符合交接期条件的内容，旧代迟到不会覆盖新代。四轮中 S 补的是第 88 代，B 补的是 S 已有的第 87 代。重复补发的成本已计入。全部 22 轮共 24,640 份好友动作均在预约后 8 ms 内到达。这里依赖主动关闭通知。没有响应的静默掉线何时能被确认仍未测量，不能套用表中时刻。
 
+## 把 Mac 的轮换表直接送进 Quinn
+
+[弱源求解器](relay-guard.md)给出的一个候选是按代轮流选 A、B。S 向当代选中的代理只发一份。C 仍向两侧各发一份，只有当代选中的代理正常向 S 转发。B 有机会把上一代暂存到收到通知为止。与经 A 的方案相比，B 不再等 A 交出内容，S 也不必在每代重复发送。
+
+Windows 直接使用 [Mac 端的预约算法](relay_guard.py) 计算 S 为 40 KiB/s、其他主节点各 80 KiB/s、外部通知晚 100 ms 的 [13 张发送表](source-rotation.csv)。A 的舞台连接分别在第 80 到 92 代之一关闭，每个起点跑一轮。这里的每一笔预约都能在模型规定的释放时刻放行，故表中只需列交接段的目标序列和需要补的一代，0 表示没有补发。测试逐个核对预约时刻、目标和是否允许补发。Rust 回环程序读取发送表。通知前各轮使用相同的轮换前缀，通知到达才固定选 B，原有包的生成时刻不变。表中已知故障发生时间只用于注入故障和约定通知，不是实测的探测时延。
+
+在故障到通知之间的四代里，至多两代原定走 A。A 在偶数代失效时，四代依次为 A、B、A、B，上一代已走 B，不重复补发。奇数代失效时依次为 B、A、B、A，上一代投向 A，双方补发这一代。该推导没有假定补发一定按时。
+
+[13 轮结果](source-rotation-windows.jsonl) 中两个方向的实际缺代编号逐一匹配发送模型。7 个偶数起点各方向缺 2 代，6 个奇数起点各方向缺 1 代。合计 4,160 代中 4,120 代及时，40 代缺失，收到的更新没有超时。12 次补发均按时到达，接收端信息年龄峰值 51.239 ms。14,560 份好友动作无迟到。S 的 400 ms 最大写出量为 17,083 B。以第 88 代退出为例，轮换后每方向缺第 88、90 代，上一代补发策略仍依赖 A 的对照则缺第 88、89、90 代。
+
+这些结果只覆盖 A 提前退出、B 仍获准、单机预排通知。这里 A 在第 96 代必须退权。第 93 至 95 代才发生故障时，通知晚于退权，不能沿用要求 A 可延长服务的保证。没有把 B 失效或双侧失联算进这次实测。测试脚本用第 80、88、96 代分段，outage 为本轮注入关闭的代号，gaps 是实际缺代号。
+
 ## 重跑
 
 [实现](../research/visibility/clock-link/src/source.rs)和[逐跳核验](source_handoff.py)只需本机回环。未公开逐包原始轨迹。先跑归档检查，或从仓库根目录重新计时。按次序核对每份到达、前一跳、授权和补发期限，汇总中的 notice_us 是相对于预定第 88 代的微秒数。previous 中的 already_seen 仅用于事后核对，发送端不会读取接收端的记录来做决策。
@@ -41,4 +53,5 @@ S、B 各自只为补发保留最近一份符合交接期条件的内容，旧�
 python -IB analysis/test_source_handoff.py -v
 cargo test --quiet --locked --release --manifest-path research/visibility/clock-link/Cargo.toml recovery_loopback -- --ignored --nocapture --test-threads=1 | python -IB analysis/source_handoff.py
 cargo test --quiet --locked --release --manifest-path research/visibility/clock-link/Cargo.toml repair_loopback -- --ignored --nocapture --test-threads=1 | python -IB analysis/source_handoff.py
+cargo test --quiet --locked --release --manifest-path research/visibility/clock-link/Cargo.toml rotate_loopback -- --ignored --nocapture --test-threads=1 | python -IB analysis/source_handoff.py
 ```
