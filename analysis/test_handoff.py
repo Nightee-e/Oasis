@@ -5,8 +5,8 @@ import json
 import unittest
 
 
-def archive():
-    path = Path(__file__).with_name("handoff-windows.jsonl")
+def archive(name="handoff"):
+    path = Path(__file__).with_name(name + "-windows.jsonl")
     return [json.loads(line) for line in path.read_text(encoding="ascii").splitlines()]
 
 
@@ -20,20 +20,31 @@ def delays(row, sender, ack=False):
     return row["ends"][sender ^ 1]["received_us"]
 
 
-def generations(row, side, ack=False):
+def stage_slots(row, edge):
+    switch = row["switch"]
+    if switch in ("Split","OldSilent","NewSilent"):
+        assert row["mode"] == "D"
+        if edge == 3:
+            return [i//2 for i in range(160)] + ([] if switch == "OldSilent" else list(range(80,96)))
+        return ([] if switch == "NewSilent" else list(range(80,96))) + [96+i//2 for i in range(128)]
+    old,new = {"Stable":(160,160), "Cut":(80,80), "Overlap":(96,80), "Gap":(80,96)}[switch]
+    a,b = (0,old) if edge == 3 else (new,160)
+    if row["mode"] == "T":
+        return [a+4*i//5 for i in range((b-a)*5//4)]
+    return [a+i//2 for i in range(2*(b-a))]
+
+
+def generations(row, side, ack=False, mute=None):
     """Merge two appointments and both lanes, including time before a T copy."""
     first = {}
     for edge in (3, 4):
-        offset = 0 if edge == 3 else (96 if row["switch"] == "Gap" else 80)
+        slots = stage_slots(row,edge)
         for i, us in enumerate(delays(row, 2 * edge + side, ack)):
-            if us is None:
+            g = slots[i]
+            if us is None or (edge == mute and 80 <= g < 96):
                 continue
             if row["mode"] == "T":
-                g = 4 * i // 5
-                us += (20 * i - 25 * g) * 1000
-            else:
-                g = i // 2
-            g += offset
+                us += (20 * i - 25 * (g - slots[0])) * 1000
             first[g] = min(first.get(g, us), us)
     return first
 
@@ -71,11 +82,9 @@ class Handoff(unittest.TestCase):
 
     def check_receipts(self, r):
         self.assertEqual(len(r["ends"]), 10)
-        old, new = {"Stable":(10,0), "Cut":(5,5), "Overlap":(6,5), "Gap":(5,4)}[r["switch"]]
-        unit = 20 if r["mode"] == "T" else 32
         totals = [0] * 6
         for edge, (a,b) in enumerate(((0,3),(1,4),(2,5),(0,2),(1,2))):
-            n = [140,140,140,old*unit,new*unit][edge]
+            n = 140 if edge < 3 else len(stage_slots(r,edge))
             for host in (a,b):
                 totals[host] += n * ((450 if edge < 3 else 198) + 38)
             for side in (0,1):
@@ -105,6 +114,38 @@ class Handoff(unittest.TestCase):
         self.assertEqual(generations(r,0), {80:50001})
         r["ends"][9]["received_us"] = [50000]
         self.assertEqual(generations(r,0), {80:50000})
+
+    def test_split_coverage(self):
+        for switch, counts in (("Split",(176,144)), ("OldSilent",(160,144)), ("NewSilent",(176,128))):
+            r = {"mode":"D", "switch":switch, "ends":[{} for _ in range(10)]}
+            for edge, n in zip((3,4),counts):
+                self.assertEqual(len(stage_slots(r,edge)), n)
+                r["ends"][2*edge+1]["received_us"] = [1000]*n
+            self.assertEqual(len(generations(r,0)), 160)
+            self.assertEqual(len(generations(r,0,mute=3)), 144 if switch=="NewSilent" else 160)
+            self.assertEqual(len(generations(r,0,mute=4)), 144 if switch=="OldSilent" else 160)
+
+    def test_meter_summaries(self):
+        meter, split = archive("handoff-meter"), archive("handoff-split")
+        cases = ["Cut","Overlap","Split","OldSilent","NewSilent"]
+        self.assertEqual([r["switch"] for r in split], cases + cases[::-1])
+        self.assertEqual([sum(r["pose_late"]) for r in split], [0,14,0,0,0,0,0,0,13,0])
+        for i,r in enumerate(split):
+            self.assertEqual((r["mode"],r["c"]), ("D",56))
+            self.assertEqual(r["stage_ok"], [160,155 if i==8 else 160])
+            if r["switch"] == "Split":
+                self.assertEqual(r["mute_ok"], [[160,160],[160,160]])
+        self.assertEqual(len(meter), 12)
+        self.assertEqual(sum(r["first"]["packets"] for r in meter+split), 17069)
+        for r in meter+split:
+            for part in [r["sent"],r["first"],*r.get("replay",[])]:
+                self.assertEqual(part["charged_bytes"],r["first"]["charged_bytes"])
+                p = part["period_ns"]
+                work = part["peak_bytes"]*p - part["peak_span_ns"]
+                self.assertEqual(part["needed_burst"], (work+p-1)//p)
+                self.assertEqual(part["wait_ns"], max(0,work-2048*p))
+                for w in part["windows"]:
+                    self.assertEqual(w["slack"], 2048+w["ms"]*10**6//p-w["bytes"])
 
     def test_reported_deadlines(self):
         failures = []

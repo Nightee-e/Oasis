@@ -14,6 +14,30 @@ use std::{
 };
 use tokio::{io::ReadBuf, time::timeout};
 
+#[cfg(test)]
+#[derive(Debug, Default)]
+pub(super) struct Trace {
+    pending: Option<(Instant, u32)>,
+    pub(super) rows: Vec<(Instant, Instant, u32)>,
+}
+
+#[cfg(test)]
+impl Trace {
+    // One connected socket per link end. Quinn retries the same Transmit on WouldBlock.
+    fn attempt(&mut self, now: Instant, size: u32) {
+        let (_, expected) = self.pending.get_or_insert((now, size));
+        assert_eq!(*expected, size);
+    }
+
+    fn sent(&mut self, now: Instant) {
+        let (first, size) = self.pending.take().unwrap();
+        self.rows.push((first, now, size));
+    }
+}
+
+#[cfg(test)]
+type Tap = Arc<Mutex<Trace>>;
+
 #[derive(Debug)]
 struct Fixed {
     io: tokio::net::UdpSocket,
@@ -21,6 +45,8 @@ struct Fixed {
     budget: Option<Arc<governor::DefaultDirectRateLimiter>>,
     ready: Mutex<Instant>,
     emitted: Arc<AtomicU64>,
+    #[cfg(test)]
+    tap: Option<Tap>,
 }
 #[derive(Debug)]
 struct Writer(Arc<Fixed>, Option<Pin<Box<tokio::time::Sleep>>>);
@@ -50,6 +76,10 @@ impl AsyncUdpSocket for Fixed {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let size = std::num::NonZeroU32::new(t.contents.len() as u32 + 28).unwrap();
+        #[cfg(test)]
+        if let Some(tap) = &self.tap {
+            tap.lock().unwrap().attempt(Instant::now(), size.get());
+        }
         if let Some(budget) = &self.budget {
             match budget.check_n(size) {
                 Ok(Ok(())) => {}
@@ -62,6 +92,10 @@ impl AsyncUdpSocket for Fixed {
         }
         if self.io.try_send(t.contents)? != t.contents.len() {
             return Err(io::ErrorKind::WriteZero.into());
+        }
+        #[cfg(test)]
+        if let Some(tap) = &self.tap {
+            tap.lock().unwrap().sent(Instant::now());
         }
         if self.budget.is_some() {
             self.emitted.fetch_add(size.get().into(), Ordering::Relaxed);
@@ -189,9 +223,10 @@ fn negotiate(socket: &UdpSocket, auth: &Auth) -> Result<Role> {
 async fn connect(
     socket: UdpSocket,
     role: Role,
-    _auth: &Auth,
     emitted: Arc<AtomicU64>,
     budget: Option<Arc<governor::DefaultDirectRateLimiter>>,
+    #[cfg(test)] mode: u8,
+    #[cfg(test)] tap: Option<Tap>,
 ) -> Result<(Endpoint, Connection)> {
     let peer = socket.peer_addr().map_err(|_| "peer")?;
     socket.set_read_timeout(None).map_err(|_| "timeout")?;
@@ -199,12 +234,14 @@ async fn connect(
     let fixed = Fixed {
         emitted,
         budget,
+        #[cfg(test)]
+        tap,
         ready: Mutex::new(Instant::now()),
         io: tokio::net::UdpSocket::from_std(socket).map_err(|_| "tokio")?,
         peer,
     };
     #[cfg(test)]
-    let role = if _auth.mode == b'B' {
+    let role = if mode == b'B' {
         let mut transport = quinn::TransportConfig::default();
         transport.datagram_send_buffer_size(1024);
         let mut role = role;
@@ -269,7 +306,16 @@ fn with_channel(
             auth.run,
         ))))
     });
-    let (endpoint, conn) = rt.block_on(connect(socket, role, auth, emitted.clone(), budget))?;
+    let (endpoint, conn) = rt.block_on(connect(
+        socket,
+        role,
+        emitted.clone(),
+        budget,
+        #[cfg(test)]
+        auth.mode,
+        #[cfg(test)]
+        None,
+    ))?;
     let q = Datagrams {
         emitted,
         conn,
@@ -292,6 +338,7 @@ pub(super) async fn local_link(
     auth: &[Auth; 2],
     caps: [&Arc<governor::DefaultDirectRateLimiter>; 2],
     wire: [&Arc<AtomicU64>; 2],
+    [left_tap, right_tap]: [Option<Tap>; 2],
 ) -> Result<[(Endpoint, Connection); 2]> {
     let (a, b) = tests::local_pair();
     let (left, right) = thread::scope(|s| {
@@ -301,8 +348,22 @@ pub(super) async fn local_link(
     });
     let (left, right) = (left?, right?);
     let (x, y) = tokio::try_join!(
-        connect(a, left, &auth[0], wire[0].clone(), Some(caps[0].clone())),
-        connect(b, right, &auth[1], wire[1].clone(), Some(caps[1].clone()))
+        connect(
+            a,
+            left,
+            wire[0].clone(),
+            Some(caps[0].clone()),
+            auth[0].mode,
+            left_tap
+        ),
+        connect(
+            b,
+            right,
+            wire[1].clone(),
+            Some(caps[1].clone()),
+            auth[1].mode,
+            right_tap
+        )
     )?;
     Ok([x, y])
 }
@@ -310,6 +371,29 @@ pub(super) async fn local_link(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retries_share_one_observation() {
+        let mut trace = Trace::default();
+        let t = Instant::now();
+        trace.attempt(t, 512);
+        trace.attempt(t + Duration::from_millis(5), 512);
+        trace.sent(t + Duration::from_millis(6));
+        trace.attempt(t + Duration::from_millis(7), 512);
+        trace.sent(t + Duration::from_millis(7));
+        assert_eq!(
+            trace.rows,
+            vec![
+                (t, t + Duration::from_millis(6), 512),
+                (
+                    t + Duration::from_millis(7),
+                    t + Duration::from_millis(7),
+                    512
+                )
+            ]
+        );
+    }
+
     pub(super) fn local_pair() -> (UdpSocket, UdpSocket) {
         let make = || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let (a, b) = (make(), make());

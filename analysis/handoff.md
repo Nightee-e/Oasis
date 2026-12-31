@@ -1,6 +1,6 @@
 # 接手公共画面时，谁的好友动作迟到了
 
-[分配模型](stage-reserve.md) · [分批交接](stage-waves.md) · [真实 QUIC 回环测试](../research/visibility/clock-link/src/handoff.rs) · [应用回执与分段字节](handoff-windows.jsonl) · [离线核验](test_handoff.py)
+[分配模型](stage-reserve.md) · [分批交接](stage-waves.md) · [真实 QUIC 回环测试](../research/visibility/clock-link/src/handoff.rs) · [应用回执与分段字节](handoff-windows.jsonl) · [离线核验](test_handoff.py) · [后续拆分双发与逐包计时](handoff-split.md)
 
 **接手者和留在另一头的节点都要检查。** Windows 本机正序、倒序各一轮。56 KiB/s 下，按同一代边界换人，两种发送方式均未看到迟到。旧新重叠 400 ms 时，逐代双发 D 让留任端 C 的 280 份出站好友动作中有 29 份迟到。两轮 C 四秒平均用量仅 48.12 和 47.92 KiB/s，均包含排空量。全程平均仍有余量时，交接期已经可能挤压好友。把 C 调至 76 KiB/s 的两轮都未观察到迟到。**这两个观测点不能确定安全阈值。**
 
