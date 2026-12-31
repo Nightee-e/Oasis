@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from wan_check import pair, require
 
 ROLES = {"loop": ("client", "server"), "loop-thread": ("client", "server"),
+         "loop-direct": ("mac", "win"),
          "bootstrap": ("client", "server"),
          "paired-iroh": ("mac", "win")}
 
