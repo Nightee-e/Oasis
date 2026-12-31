@@ -8,6 +8,31 @@ class Triples(unittest.TestCase):
     def setUp(self):
         self.rows = n.read(Path(__file__).with_name("nested-windows.csv"))
 
+    def test_guard_uses_two_full_plans(self):
+        rows = n.read(Path(__file__).with_name("guard-windows.csv"))
+        pairs = n.audit(rows)
+        self.assertEqual(len(pairs),12)
+        for pair in pairs.values():
+            self.assertEqual(pair[0]["optional"],pair[1]["optional"])
+            self.assertEqual(pair[1]["pushed"],0)
+        for bad in (dict(pushed=1),dict(admitted_extra=2745),dict(past_gate=2),
+                    dict(sum_ns=10),dict(gain8=450001),dict(extra7=1)):
+            with self.subTest(bad=bad),self.assertRaises(ValueError):
+                n.audit([rows[0],dict(rows[1],**bad),*rows[2:]])
+        for bad in (dict(pushed_ready=450001),dict(max_ns=111113),
+                    dict(risks=2745),dict(admitted_extra=0,extra8=1)):
+            with self.subTest(bad=bad),self.assertRaises(ValueError):
+                n.audit([dict(rows[0],**bad),*rows[1:]])
+        with self.assertRaises(ValueError):
+            n.audit(rows[::-1])
+
+    def test_guard_total_compares_extra_on_both_sides(self):
+        # Five more mandatory deliveries but six fewer optional deliveries.
+        old = dict(main8=100,extra8=10)
+        new = dict(main8=105,extra8=4)
+        self.assertEqual(n.delivery_delta(old,new),-1)
+        self.assertEqual(n.delivery_delta(new,old),1)
+
     def test_reference_can_run_last(self):
         triples = n.audit(self.rows)
         self.assertEqual(len(triples),12)

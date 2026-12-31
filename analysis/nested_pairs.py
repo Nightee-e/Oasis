@@ -1,4 +1,4 @@
-"""Audit counterbalanced off/mixed/full UDP triples without treating optional IDs as mandatory."""
+"""Audit layer triples and spacing pairs without treating optional IDs as mandatory."""
 from collections import Counter
 from pathlib import Path
 from runpy import run_path
@@ -11,14 +11,32 @@ FIELDS = ("trial prep mode required optional absent late_input missed_gate skipp
           "total_floor total_groups gain8 drop8 gain7 drop7 gain_groups drop_groups "
           "main244 extra244 floor244 total244 main246 extra246 floor246 total246").split()
 ORDERS = ("012","210","120","021","201","102")
+GUARD = "risks admitted_extra pushed sum_ns max_ns pushed_ready past_gate past7 pushed_missed".split()
 
 
 def read(path):
-    return base["read"](path,FIELDS)
+    with path.open(encoding="ascii") as f:
+        guard = ",risks," in f.readline()
+    return base["read"](path,FIELDS+GUARD if guard else FIELDS)
+
+
+def verify_guard(r):
+    risk,admit,n,total,worst,ready,gate,seven,miss = (r[k] for k in GUARD)
+    check(r["extra8"]<=admit<=r["optional"],"optional release")
+    check(n<=r["required"] and gate<=miss<=ready<=n and seven<=ready
+          and miss<=r["missed_gate"],"direct effects")
+    check(n<=total<=n*worst and worst<=min(total,111112),"delay")
+    if r["mode"]:
+        check(n==0 and admit+risk<=r["optional"],"reserved interval")
+    else:
+        check(risk<=admit and (risk or not n),"unrestricted")
 
 
 def validate(r,off):
-    p,m = r["prep"],r["mode"]
+    p = r["prep"]
+    m = 2 if "risks" in r else r["mode"]
+    if "risks" in r:
+        verify_guard(r)
     n = r["required"]
     check(min(r.values())>=0 and n==4*(107430,106932)[p],"required")
     check(r["optional"]==4*((0,225,686),(0,262,838))[p][m],"optional")
@@ -38,7 +56,7 @@ def validate(r,off):
     for size,field,suffix in ((n,"main8","8"),(n,"main7","7"),(1250,"groups8","_groups")):
         a,b = off[field],r[field]
         gain,drop = r["gain"+suffix],r["drop"+suffix]
-        check(a+gain==b+drop and gain<=size-a and drop<=a and (m or not (gain or drop)),"matched IDs")
+        check(a+gain==b+drop and gain<=size-a and drop<=a and (r["mode"] or not (gain or drop)),"matched IDs")
     for g in ("244","246"):
         main,extra,low,total = (r[k+g] for k in ("main","extra","floor","total"))
         check(r["floor8"]<=low<=80-p and r["min8"]<=main<=4*(80-p)
@@ -49,13 +67,16 @@ def validate(r,off):
 
 
 def audit(rows):
-    check(len(rows)==36,"incomplete triples")
+    guard = bool(rows) and "risks" in rows[0]
+    size = 2 if guard else 3
+    check(len(rows)==12*size,"incomplete block")
     triples = {}
-    for i in range(0,36,3):
-        trial = i//6
-        prep = (trial+i//3)%2
-        part = rows[i:i+3]
-        for r,m in zip(part,ORDERS[trial]):
+    for i in range(0,len(rows),size):
+        trial = i//(2*size)
+        prep = (trial+i//size)%2
+        part = rows[i:i+size]
+        order = ("01","10")[(trial+prep)%2] if guard else ORDERS[trial]
+        for r,m in zip(part,order):
             check([r[k] for k in FIELDS[:3]]==[trial,prep,int(m)],"execution order")
         triple = {r["mode"]:r for r in part}
         for r in part:
@@ -64,15 +85,22 @@ def audit(rows):
     return triples
 
 
+def delivery_delta(old,new):
+    return new["main8"]+new["extra8"]-old["main8"]-old["extra8"]
+
+
 def report(path):
     triples = audit(read(path))
     print(path)
     columns = ("required absent late_input missed_gate skipped failed lost late main8 optional extra8 "
                "main7 groups8 total_groups groups7 gain8 drop8 gain7 drop7 gain_groups drop_groups").split()
     print("mode",*columns,"floor8 run8 total_floor total_run")
-    for mode in range(3):
+    for mode in range(len(triples[0,0])):
         sample = [t[mode] for t in triples.values()]
         totals = sum((Counter(r) for r in sample),Counter())
+        if "risks" in sample[0]:
+            print("spacing",mode,*(f"{k}={totals[k]}" for k in GUARD if k!="max_ns"),
+                  "max_ns",max(r["max_ns"] for r in sample))
         print(mode,*(totals[k] for k in columns),
               min(r["floor8"] for r in sample),max(r["run8"] for r in sample),
               min(r["total_floor"] for r in sample),max(r["total_run"] for r in sample))
@@ -84,7 +112,7 @@ def report(path):
             if mode:
                 delta = [r["main8"]-triples[r["trial"],prep][0]["main8"] for r in gate]
                 print("main8 changes",*delta,"total gains",
-                      sum(d+r["extra8"]>0 for d,r in zip(delta,gate)))
+                      sum(delivery_delta(triples[r["trial"],prep][0],r)>0 for r in gate))
         for g in ("244","246"):
             print(g,"main/extra",sum(r["main"+g] for r in sample),sum(r["extra"+g] for r in sample),
                   "passing before/after",*(sum(r[k+g]>=79 for r in sample) for k in ("floor","total")))
