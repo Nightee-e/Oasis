@@ -4,6 +4,7 @@ use super::*;
 use quinn::udp::{RecvMeta, Transmit};
 use quinn::{AsyncUdpSocket, ClientConfig, Connection, Endpoint, ServerConfig, UdpPoller};
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+use std::{future::Future, sync::Mutex};
 use std::{
     io::IoSliceMut,
     net::SocketAddr,
@@ -17,24 +18,52 @@ use tokio::{io::ReadBuf, time::timeout};
 struct Fixed {
     io: tokio::net::UdpSocket,
     peer: SocketAddr,
+    budget: Option<Mutex<limit::Bucket>>,
+    emitted: Arc<AtomicU64>,
 }
 #[derive(Debug)]
-struct Writer(Arc<Fixed>);
+struct Writer(Arc<Fixed>, Option<Pin<Box<tokio::time::Sleep>>>);
 impl UdpPoller for Writer {
-    fn poll_writable(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+    fn poll_writable(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        if let Some(bucket) = &self.0.budget {
+            let at = bucket.lock().unwrap().ready;
+            if at > Instant::now() {
+                let sleep = self
+                    .1
+                    .get_or_insert_with(|| Box::pin(tokio::time::sleep_until(at.into())));
+                if sleep.deadline() != at.into() {
+                    sleep.as_mut().reset(at.into())
+                }
+                ready!(sleep.as_mut().poll(cx));
+            }
+        }
         self.0.io.poll_send_ready(cx)
     }
 }
 impl AsyncUdpSocket for Fixed {
     fn create_io_poller(self: Arc<Self>) -> Pin<Box<dyn UdpPoller>> {
-        Box::pin(Writer(self))
+        Box::pin(Writer(self, None))
     }
     fn try_send(&self, t: &Transmit<'_>) -> io::Result<()> {
         if t.destination != self.peer || t.segment_size.is_some() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
+        let size = t.contents.len() as u64 + 28;
+        let mut gate = self.budget.as_ref().map(|b| b.lock().unwrap());
+        if let Some(bucket) = &mut gate {
+            if size > 2048 {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            if !bucket.allow(Instant::now(), size) {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+        }
         if self.io.try_send(t.contents)? != t.contents.len() {
             return Err(io::ErrorKind::WriteZero.into());
+        }
+        if let Some(bucket) = &mut gate {
+            bucket.debit(size);
+            self.emitted.fetch_add(size, Ordering::Relaxed);
         }
         Ok(())
     }
@@ -62,10 +91,14 @@ impl AsyncUdpSocket for Fixed {
 }
 
 struct Datagrams {
+    emitted: Arc<AtomicU64>,
     conn: Connection,
     handle: tokio::runtime::Handle,
 }
 impl Channel for Datagrams {
+    fn wire(&self) -> u64 {
+        self.emitted.load(Ordering::Relaxed)
+    }
     fn send(&self, p: &[u8]) -> bool {
         self.conn.send_datagram(Vec::from(p).into()).is_ok()
     }
@@ -152,11 +185,18 @@ fn negotiate(socket: &UdpSocket, auth: &Auth) -> Result<Role> {
     Err("preface timeout")
 }
 
-async fn connect(socket: UdpSocket, role: Role) -> Result<(Endpoint, Connection)> {
+async fn connect(
+    socket: UdpSocket,
+    role: Role,
+    auth: &Auth,
+    emitted: Arc<AtomicU64>,
+) -> Result<(Endpoint, Connection)> {
     let peer = socket.peer_addr().map_err(|_| "peer")?;
     socket.set_read_timeout(None).map_err(|_| "timeout")?;
     socket.set_nonblocking(true).map_err(|_| "nonblocking")?;
     let fixed = Fixed {
+        emitted,
+        budget: (auth.mode == b'L').then(|| Mutex::new(limit::Bucket::new(limit::rate(auth.run)))),
         io: tokio::net::UdpSocket::from_std(socket).map_err(|_| "tokio")?,
         peer,
     };
@@ -203,8 +243,10 @@ fn with_channel(
         .enable_all()
         .build()
         .map_err(|_| "runtime")?;
-    let (endpoint, conn) = rt.block_on(connect(socket, role))?;
+    let emitted = Arc::new(AtomicU64::new(0));
+    let (endpoint, conn) = rt.block_on(connect(socket, role, auth, emitted.clone()))?;
     let q = Datagrams {
+        emitted,
         conn,
         handle: rt.handle().clone(),
     };
@@ -213,21 +255,51 @@ fn with_channel(
     result
 }
 pub(super) fn trial(socket: UdpSocket, auth: &Auth) -> Result<()> {
-    with_channel(socket, auth, super::run)
+    if auth.mode == b'L' {
+        with_channel(socket, auth, limit::run)
+    } else {
+        with_channel(socket, auth, super::run)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn two_local_endpoints() {
+    fn local_pair() -> (UdpSocket, UdpSocket) {
         let make = || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let a = make();
-        let b = make();
+        let (a, b) = (make(), make());
         for (x, y) in [(&a, &b), (&b, &a)] {
             x.connect(y.local_addr().unwrap()).unwrap();
             x.set_read_timeout(Some(Duration::from_millis(40))).unwrap();
         }
+        (a, b)
+    }
+
+    #[test]
+    #[ignore = "37 seconds of two-way QUIC traffic on loopback"]
+    fn shaped_loopback() {
+        let (a, b) = local_pair();
+        let check = |who, socket| {
+            trial(
+                socket,
+                &Auth {
+                    key: hmac::Key::new(hmac::HMAC_SHA256, &[19; 32]),
+                    mode: b'L',
+                    run: 9,
+                    who,
+                },
+            )
+            .unwrap()
+        };
+        thread::scope(|s| {
+            s.spawn(|| check(0, a));
+            s.spawn(|| check(1, b));
+        });
+    }
+
+    #[test]
+    fn two_local_endpoints() {
+        let (a, b) = local_pair();
         let arrived = AtomicU64::new(0);
         let check = |who, socket| {
             let auth = Auth {

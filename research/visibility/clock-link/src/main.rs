@@ -3,6 +3,7 @@ mod bounds;
 #[allow(dead_code)]
 #[path = "../../frame_udp.rs"]
 mod frame_udp;
+mod limit;
 mod tunnel;
 use frame_udp::frame_codec::{pack_fast, unpack_fast, Anchor, Frame, Tier};
 use ring::hmac;
@@ -178,6 +179,9 @@ impl Auth {
     }
 }
 trait Channel: Send + Sync {
+    fn wire(&self) -> u64 {
+        unreachable!("meter requires QUIC")
+    }
     fn send(&self, p: &[u8]) -> bool;
     fn recv(&self, buf: &mut [u8]) -> Option<usize>;
 }
@@ -356,7 +360,7 @@ fn run(socket: &dyn Channel, auth: &Auth) -> Result<()> {
 fn start() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.len() != 3 {
-        return Err("usage: mac|win udp|quic|udp-clock|quic-clock run-number");
+        return Err("usage: mac|win udp|quic|udp-clock|quic-clock|shaped run-number");
     }
     let who = match args[0].as_str() {
         "mac" => 0,
@@ -368,15 +372,19 @@ fn start() -> Result<()> {
         "quic" => b'Q',
         "udp-clock" => b'T',
         "quic-clock" => b'V',
+        "shaped" => b'L',
         _ => return Err("mode"),
     };
     let run_id = args[2].parse::<u8>().map_err(|_| "run number")?;
+    if mode == b'L' && !(8..=11).contains(&run_id) {
+        return Err("unknown shaping schedule");
+    }
     let clock = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "clock")?
         .as_secs();
     if clock
-        + (if matches!(mode, b'Q' | b'V') {
+        + (if matches!(mode, b'Q' | b'V' | b'L') {
             310
         } else {
             180
@@ -393,7 +401,7 @@ fn start() -> Result<()> {
         who,
     };
     let socket = socket(&c)?;
-    if matches!(mode, b'Q' | b'V') {
+    if matches!(mode, b'Q' | b'V' | b'L') {
         tunnel::trial(socket, &auth)
     } else {
         run(&socket, &auth)
