@@ -1,0 +1,11 @@
+plan,pose_late,pose_C_late,pose_max_us,to_C_late,from_C_late,stage_max_us,age_us,masked_late,masked_max_us,masked_age_us
+Cut,0,0,1489,0,0,1249,26249,,,
+Overlap,9,9,89998,0,0,29419,54419,0,47211,72211
+Split,0,0,1519,0,0,1483,26483,0,1483,26483
+OldSilent,0,0,1715,0,0,1478,26478,,,
+NewSilent,0,0,3155,0,0,3734,28734,,,
+NewSilent,0,0,1405,0,0,1358,26358,,,
+OldSilent,0,0,1606,0,0,1493,26493,,,
+Split,0,0,2805,0,0,1936,26936,0,1936,26936
+Overlap,8,8,77298,0,0,41595,66595,2,66592,91592
+Cut,0,0,1499,0,0,1505,26505,,,

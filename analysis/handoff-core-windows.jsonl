@@ -1,0 +1,10 @@
+{"switch":"Cut","c_sent":191700,"c_peak400":20596,"pose_late":[0,0,0,0,0,0],"stage_ok":[160,160]}
+{"switch":"Overlap","c_sent":198689,"c_peak400":26508,"pose_late":[0,0,0,0,9,0],"stage_ok":[160,160]}
+{"switch":"Split","c_sent":193868,"c_peak400":22841,"pose_late":[0,0,0,0,0,0],"stage_ok":[160,160],"mute_ok":[[160,160],[160,160]]}
+{"switch":"OldSilent","c_sent":187269,"c_peak400":20589,"pose_late":[0,0,0,0,0,0],"stage_ok":[160,160]}
+{"switch":"NewSilent","c_sent":188189,"c_peak400":20561,"pose_late":[0,0,0,0,0,0],"stage_ok":[160,160]}
+{"switch":"NewSilent","c_sent":187160,"c_peak400":20483,"pose_late":[0,0,0,0,0,0],"stage_ok":[160,160]}
+{"switch":"OldSilent","c_sent":189269,"c_peak400":20795,"pose_late":[0,0,0,0,0,0],"stage_ok":[160,160]}
+{"switch":"Split","c_sent":194780,"c_peak400":22744,"pose_late":[0,0,0,0,0,0],"stage_ok":[160,160],"mute_ok":[[160,160],[160,160]]}
+{"switch":"Overlap","c_sent":201932,"c_peak400":26977,"pose_late":[0,0,0,0,8,0],"stage_ok":[160,160]}
+{"switch":"Cut","c_sent":191010,"c_peak400":20422,"pose_late":[0,0,0,0,0,0],"stage_ok":[160,160]}

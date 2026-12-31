@@ -1,4 +1,5 @@
 """Check age independently via a receiver consuming arrivals in wall-clock order."""
+import csv
 import json
 from pathlib import Path
 import random
@@ -22,6 +23,25 @@ def age_oracle(times):
 
 
 class SplitCheck(unittest.TestCase):
+    def test_two_egress_archives(self):
+        for name, age_file, late in (("split","split",27),("core","core-split",17)):
+            path = HERE / f"handoff-{name}-windows.jsonl"
+            cases = [json.loads(line) for line in path.read_text(encoding="ascii").splitlines()]
+            with (HERE / f"handoff-{age_file}-age-windows.csv").open(encoding="ascii") as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual(len(rows),10)
+            self.assertEqual(sum(int(row["pose_late"]) for row in rows),late)
+            for e,r in zip(cases,rows,strict=True):
+                self.assertEqual(e["switch"],r["plan"])
+                self.assertEqual(sum(e["pose_late"]),int(r["pose_late"]))
+                self.assertEqual(e["pose_late"][4],int(r["pose_C_late"]))
+                self.assertEqual(e["stage_ok"],[160-int(r[k]) for k in ("to_C_late","from_C_late")])
+                self.assertGreaterEqual(int(r["age_us"]),s.US)
+                if r["plan"] == "Split":
+                    self.assertEqual(int(r["masked_late"]),0)
+                    self.assertGreaterEqual(int(r["masked_age_us"]),int(r["age_us"]))
+                    self.assertEqual(e["mute_ok"],[[160,160],[160,160]])
+
     def test_age(self):
         rng = random.Random(151)
         for _ in range(1000):

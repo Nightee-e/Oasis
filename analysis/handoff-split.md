@@ -32,14 +32,32 @@
 
 T 完整重叠、56 KiB/s 在前轮两段好友动作全部及时，本次加计时后另两段分别有 2 和 0 份迟到。测试间有调度差异，不能归因到单一原因。112 档也有协议反馈和有限资源，无法代表无约束输入。保留 T 和 D 的不同故障语义，不据此决定产品默认项。
 
+## 换用 Core 现有出口再测
+
+Windows 本地直接引用 Core 的 QUIC 出口模块，沿用同一份依赖锁、工作负载和正倒顺序，另跑 10 轮。Core 每个节点的多个套接字共享一个截止时间，允许 4,096 B 突发。公开试验共用额度、各自等候，突发为 2,048 B。两项差异同时存在，不能据此判断某一项改变的独立收益。这里只接入出口模块，未运行完整世界或 Unity。公开资料包括 [Core 出口汇总](handoff-core-windows.jsonl)、[Core 时间统计](handoff-core-split-age-windows.csv)与[公开试验时间统计](handoff-split-age-windows.csv)。Core 源文件和逐包记录留在本机。
+
+每轮的两方向都只采纳更新的代。首次获得状态以后，取每次刷新之前的当前时间减去当时最新一代的生成时间，再对两方向、两轮取最大值。这个信息年龄可以高于单份数据的传输延迟。例如生成间隔 25 ms，下一代耗时 41.595 ms，其到达前，上一代就可能已经有 66.595 ms。未计首次获得之前、最后一次刷新之后及显示延迟。
+
+| 出口和交接 | C 向好友迟到份数 / 280 | 舞台两向及时代数 / 640 | 信息年龄峰值 ms | 交接期每代可任选一边屏蔽后的峰值 ms |
+|---|---:|---:|---:|---:|
+| 公开试验，完整重叠 | 27 | 635 | 125.851 | 200.020 |
+| 公开试验，拆分 | 0 | 640 | 26.333 | 26.333 |
+| Core，完整重叠 | 17 | 640 | 66.595 | 91.592 |
+| Core，拆分 | 0 | 640 | 26.936 | 26.936 |
+
+[独立核验脚本](split_check.py) 根据两个方向的实际份数重建计划。对第 80 至 95 代的每一代，可交替屏蔽不同连接，保留两边各自首次有效到达中较晚的一边。所有代都取这个较晚时间给出了最坏信息年龄，因为提早到达只能使接收方可用的最新代更新或保持不变。固定其他流量与回执的前提下，两套出口的拆分都通过这项核验。Core 实测另把旧边、新边各停发两轮，四轮都按时。共同瓶颈故障与交接窗口外的断线仍不在这个结论内。
+
+所有对照都预先给 A 和 B 同一代内容。若 B 另需经 A 或独立源取得这一代，应分别核算那条路径的授权、送达时间及每个出口的计费。C 的剩余额度不能替别的节点承担费用。
+
 ## 复核
 
-22 轮共计 17,069 个 C 出口数据报。保留原始计费点时序于本机，公开文件仅含分组汇总。使用 [Mac 端提供的 Python 算法](stage_envelope.py) 和 [governor 虚拟时钟 Rust 示例](../research/visibility/clock-link/examples/stage_envelope.rs) 核对首次计费、成功写出两类时间线及 8 组不同额度的回放，52 组逐字段相同。这是对给定时序的离线比对。没有从汇总反推完整时序。
+公开版的 22 轮共计 17,069 个 C 出口数据报。保留原始计费点时序于本机，公开文件仅含分组汇总。使用 [Mac 端提供的 Python 算法](stage_envelope.py) 和 [governor 虚拟时钟 Rust 示例](../research/visibility/clock-link/examples/stage_envelope.rs) 核对首次计费、成功写出两类时间线及 8 组不同额度的回放，52 组逐字段相同。另 10 轮 Core 出口的 c_sent、c_peak400 只统计 C 成功写出的总字节与 400 ms 峰值，未记录首次计费时间。
 
 在仓库根目录可核对归档，或自行运行回环测试。脚本接收测试输出并仅打印汇总。原始时序请留在本机。
 
 ```sh
 python -IB analysis/test_handoff.py -v
+python -IB analysis/test_split_check.py -v
 python -IB analysis/test_stage_burst.py -v
 cargo test --quiet --locked --release --manifest-path research/visibility/clock-link/Cargo.toml meter_loopback -- --ignored --nocapture --test-threads=1 | python -IB analysis/handoff_meter.py
 cargo test --quiet --locked --release --manifest-path research/visibility/clock-link/Cargo.toml split_loopback -- --ignored --nocapture --test-threads=1 | python -IB analysis/handoff_meter.py

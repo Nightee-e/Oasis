@@ -4,7 +4,7 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 
 [12 月 31 日双机验收](analysis/lan-31.md) 已于 11:55 结束。两端完成双向 UDP 与 QUIC、世界状态故障恢复、单路与双路停发、限速及采样时序对照。两个世界均在 Windows 托管。
 
-[舞台转发交接](analysis/handoff.md) 在 Windows 本机用五条 QUIC 连接检查谁的好友动作会迟到。[主备分工](analysis/stage-reserve.md)与[分批交接](analysis/stage-waves.md)给出不同设备配额下的容量与具体分配。
+[舞台转发交接](analysis/handoff.md) 在 Windows 本机用五条 QUIC 连接检查谁的好友动作会迟到。[拆分双发与 Core 出口对照](analysis/handoff-split.md) 核对单边停发和接收端信息年龄。[主备分工](analysis/stage-reserve.md)与[分批交接](analysis/stage-waves.md)给出不同设备配额下的容量与具体分配。
 
 [公共画面怎样选路](analysis/lan-stage.md) 对照 VRChat 的同步方式、两种转发方案及弱节点分工。[采样时刻与状态年龄](research/visibility/clock-link/capture-age.md) 解释为什么收齐动作仍会错过截止。按原定采样时刻，两向每 90 代均及时送达 79 代的目标仍未通过。
 
