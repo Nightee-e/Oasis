@@ -170,7 +170,10 @@ async def run_pair(conn, expected, side, scope):
     try:
         for i, (_, offset) in enumerate(entries):
             due = base+offset
-            await asyncio.sleep(max(0, due-CLOCK())/NS)
+            if scope == "loop-thread":
+                await asyncio.to_thread(time.sleep, max(0, due-CLOCK())/NS)
+            else:
+                await asyncio.sleep(max(0, due-CLOCK())/NS)
             frame = HEAD.pack(b"D", side, i)+here[i % len(here)]
             route = selected(conn)
             sent[i] = (CLOCK(), due, route)
@@ -257,8 +260,8 @@ async def join(ep, addr, scope):
     return await run_pair(conn, addr.id(), 0, scope)
 
 
-async def same_machine(loop):
-    scope = "mac-loopback" if loop else "mac-relay-bootstrap"
+async def same_machine(loop, *, threaded=False):
+    scope = "loop-thread" if threaded else ("loop" if loop else "bootstrap")
     host = await endpoint(iroh.SecretKey.generate(), loop)
     try:
         client = await endpoint(iroh.SecretKey.generate(), loop)
@@ -270,7 +273,10 @@ async def same_machine(loop):
             else:
                 require(host.addr().relay_url() is not None, "relay")
                 addr = iroh.EndpointAddr(host.id(), host.addr().relay_url(), [])
-            return await asyncio.gather(serve(host, client.id(), scope), join(client, addr, scope))
+            reports = await asyncio.gather(serve(host, client.id(), scope), join(client, addr, scope))
+            for report, role in zip(reports, ("server", "client")):
+                report["role"] = role
+            return reports
         finally:
             await client.close()
     finally:
@@ -279,8 +285,8 @@ async def same_machine(loop):
 
 async def trial(args):
     scope = "paired-iroh"
-    if args in (["loop"], ["bootstrap"]):
-        return await same_machine(args == ["loop"])
+    if args in (["loop"], ["loop-thread"], ["bootstrap"]):
+        return await same_machine(args[0] != "bootstrap", threaded=args[0] == "loop-thread")
     if args == ["online"]:
         ep = await endpoint(iroh.SecretKey.generate())
         try:

@@ -14,6 +14,20 @@ from portal_timeout import replay, timeout_bounds
 
 
 class Archive(unittest.TestCase):
+    def test_windows_timing(self):
+        with (HERE / "wan-timing-windows.csv").open(encoding="ascii", newline="") as f:
+            records = list(csv.DictReader(f))
+        self.assertEqual(len(records), 48)
+        for name, timely in (("loop", 263), ("worker", 506), ("repeat", 263)):
+            rows = [r for r in records if r["run"] == name]
+            self.assertEqual(sum(int(r["ack8"]) for r in rows), timely)
+            for role in ("client", "server"):
+                for mode in ("fast", "slow"):
+                    phases = [r for r in rows if r["role"] == role and r["mode"] == mode]
+                    planned = [8, 34, 45, 90] if mode == "fast" else [8, 20, 40, 8]
+                    for key in ("sent", "received", "ack", "ack50"):
+                        self.assertEqual([int(r[key]) for r in phases], planned)
+
     def test_echo(self):
         data = json.loads((HERE / "wan-echo-mac.json").read_text(encoding="utf-8"))
         self.assertEqual(data["scope"], "paired-iroh-echo")
