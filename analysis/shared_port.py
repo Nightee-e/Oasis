@@ -29,17 +29,31 @@ def repeated(burst,delay,shared):
     return 40*(spare//REMOTE)//forced
 
 
-def rows():
+def rows(floor=0):
+    # Compare the same integer floors as the average-only construction.
+    # Up to 45, other groups add no mandatory work to the forty windows.
+    if floor not in range(46):
+        raise ValueError("expected a floor from 0 to 45")
+
+    def quota(rate,charge):
+        spare = 1000*PER_MS-rate-1250*floor*charge
+        return None if spare<0 else spare//((KEEP-floor)*charge)
+
     for depth,odd,_,_ in CLASSES:
         t,_ = public(depth,odd,40,True)
         d,burst = public(depth,odd,25,True)
-        yield ((1000*PER_MS-t)//(KEEP*(REMOTE+LOCAL)),
-               (1000*PER_MS-d)//(KEEP*REMOTE),
-               *(repeated(burst,j,shared) for shared in (False,True) for j in (0,1)))
+        row = [quota(t,REMOTE+LOCAL),quota(d,REMOTE)]
+        for shared in (False,True):
+            mean = quota(d,REMOTE+LOCAL if shared else REMOTE)
+            for j in (0,1):
+                row.append(None if mean is None else min(mean,repeated(burst,j,shared)))
+        yield tuple(row)
 
 
 def positions(table):
     def bound(column):
+        if None in column:
+            return None
         return 16*min(sum(cap*region[side] for cap,region in zip(column,CLASSES))
                       for side in (2,3))
     return tuple(bound(column) for column in zip(*table))
@@ -50,4 +64,6 @@ if __name__=="__main__":
     print("T_shared_mean D_mean D0 D1 D0_shared D1_shared")
     for row in table:
         print(*row)
-    print("positions",*positions(table))
+    print("floor, positions in each case (None means floor infeasible)")
+    for floor in range(46):
+        print(floor,*positions(rows(floor)))

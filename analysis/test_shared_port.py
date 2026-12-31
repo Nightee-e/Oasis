@@ -6,6 +6,17 @@ import shared_port as p
 
 
 class SharedPortTests(unittest.TestCase):
+    def test_low_rate_positions_share_the_same_port(self):
+        mac = run_path(str(Path(__file__).resolve().parents[1]/"research/visibility/room_ports.py"))
+        for z in range(46):
+            table = list(p.rows(z))
+            self.assertEqual(tuple(row[1] for row in table),mac["quotas"](z))
+            self.assertEqual(p.positions(table)[-1] is None,z>26)
+        self.assertEqual(p.positions(list(p.rows(35)))[1:4],
+                         (2442400016,2442400016,2440800016))
+        with self.assertRaises(ValueError):
+            list(p.rows(46))
+
     def test_independent_public_counts_and_deadlines(self):
         mac = run_path(str(Path(__file__).resolve().parents[1]/"research/visibility/sample_cuts.py"))
         for region, (depth,odd,_,_) in zip((0,2,1,100000,100010),p.CLASSES):
