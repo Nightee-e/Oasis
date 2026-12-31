@@ -1,0 +1,4 @@
+minimal_sets,target,min_Bps,min_KiBps,pattern,repair,cases,worst_lost,peak_age_ns,headroom_ns,max_booked
+1,2,38784,38,rotate,0,33,2,86853624,8189192,160
+349,1,41199,41,third,1,33,1,91475658,8524342,166
+1,0,49953,49,both,0,33,0,71371046,3628954,178
