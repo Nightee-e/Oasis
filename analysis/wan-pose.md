@@ -2,7 +2,7 @@
 
 **两台电脑可以跨网交换姿态，但本次公共中继路径上仍会有超过一秒的动作停顿。** [上午的局域网记录](lan-31.md)和本次跨网记录分开。两个测试的机器相同，接入网络、发送节奏和数据大小均有差异。
 
-[按方向汇总](wan-comparison.md) · [Windows 同机定时对照](wan-timing-windows.md)
+[按方向汇总](wan-comparison.md) · [Windows 同机定时对照](wan-timing-windows.md) · [两端软件等待和回程波动](wan-direction.md)
 
 ## 先验证连接
 

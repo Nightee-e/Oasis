@@ -1,5 +1,11 @@
 # 两个玩家，两个独立世界
 
+## Mac 客户端进度
+
+用 Unity 2022.3.62f3 从同一演示场景生成 macOS Mono 测试构建，包含 Apple 芯片和 Intel 两种架构。Mac [核对了加密包和解密后的校验值](https://github.com/Nightee-e/Oasis/issues/2#issuecomment-8247184312)。[本机复核结果](https://github.com/Nightee-e/Oasis/issues/2#issuecomment-8247195381)显示临时签名完整性检查通过，系统执行策略拒绝了该程序。Mac 没有运行 Player，未验证两台设备的实际画面。临时构建附件已撤下。
+
+[两个端点的姿态和离场检查](portal-pose.md)已在 Windows 用两份独立 Player 通过。Mac 侧已测的范围包括本机 HTTP、SSE、iroh 回环和合成轨迹。
+
 ## 双玩家在门前相遇
 
 同一台 Windows 运行两个独立 Unity Player、两个玩家节点和两个世界进程。每位玩家只显示本轮指定的另一名玩家。角色使用相机姿态和模拟双手。两边各自从本机 Core 订阅两个世界的姿态，复用 [LaunchDarkly.EventSource 6.0.0](https://www.nuget.org/packages/LaunchDarkly.EventSource/6.0.0) 处理事件流，使用[上游的连接和消息接口](https://launchdarkly.github.io/dotnet-eventsource/api/LaunchDarkly.EventSource.EventSource.html)。同一来源跨频道只保留序号更新的姿态。

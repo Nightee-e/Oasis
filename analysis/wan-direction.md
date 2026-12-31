@@ -4,7 +4,7 @@
 
 ## 两端在各自机器上做对照
 
-每台设备分别运行一对 iroh 端点，只有回环地址。每组先快表 354 份，再慢表 152 份，合计 506 份。A 使用原来的 `asyncio.sleep`，B 仅将计划发送前的等待改成 `await asyncio.to_thread(time.sleep, max(0, due-CLOCK())/NS)`，然后恢复 A。逐组都重建连接和临时身份。原始 JSON 的 `mac`、`win` 是协议两侧角色，`mac-loopback` 也是历史固定标签，实际运行设备以组别为准。
+每台设备分别运行一对 iroh 端点，只有回环地址。每组含快表 354 份、慢表 152 份，合计 506 份。[Windows 记录](wan-timing-windows.md)最后一组先慢后快。A 使用原来的 `asyncio.sleep`，B 仅将计划发送前的等待改成 `await asyncio.to_thread(time.sleep, max(0, due-CLOCK())/NS)`，然后恢复 A。逐组都重建连接和临时身份。原始 JSON 的 `mac`、`win` 是协议两侧角色，`mac-loopback` 也是历史固定标签，实际运行设备以组别为准。
 
 | 设备和条件 | 8 ms 内回执 | 各阶段启动偏差 p95 最大值（ms） |
 |---|---:|---:|
@@ -17,7 +17,7 @@
 
 Mac 三组全部达标，换等待方式后最大启动 p95 反而上升。没有全平台替换调度方式的依据。这是短时对照，未测长期功耗和温升。
 
-Windows 数字来自[原方法记录](https://github.com/Nightee-e/Oasis/issues/2#issuecomment-8247148457)和[单变量复测](https://github.com/Nightee-e/Oasis/issues/2#issuecomment-8247221106)。原方法下 Windows 各阶段往返 p95 均不超过 5.122 ms，50 ms 内全部收到回执。启动偏差从计划时刻量到实际调用发送前，往返从实际发送前量到收到回执。启动迟到会影响预约到回执的时间，不会直接计入往返。
+Windows 的[分段统计](wan-timing-windows.csv)显示，首次 A 组各阶段往返 p95 最大值为 5.122 ms，恢复 A 后为 5.380 ms。三组都在 50 ms 内收到全部回执。启动偏差从计划时刻量到实际调用发送前，往返从实际发送前量到收到回执。启动迟到会影响预约到回执的时间，不会直接计入往返。
 
 Mac 原方法下，最快与最慢阶段的往返 p50 分别是 0.438 和 0.618 ms，最大单次往返 1.487 ms。[局域网首次双机](lan-pose.md)的各阶段往返中位数约 5 ms，使用 UDP，接入环境和传输方式与跨网轮次都有差异。[广域网](wan-comparison.md)中，小数据报回显的中位往返约 584 ms，高频轮 Mac 的 45 Hz 回执中位数约 3.84 秒。只统计实际返回的回执。局域网与回环对照有助于定范围，不能单独证明中继额外增加了多少延迟。
 
