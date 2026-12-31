@@ -15,6 +15,9 @@ def require(ok, reason):
 def pair(rows):
     sides = {r["role"]: r for r in rows}
     require(len(rows) == 2 and set(sides) == {"mac", "win"}, "require both distinct peers")
+    policy = rows[0].get("relay_policy", "default")
+    require(policy in ("default", "aps1-1") and
+            all(r.get("relay_policy", "default") == policy for r in rows), "relay mismatch")
     slow = rows[0].get("mode") == "slow"
     phases = [("2a", 8), ("5", 20), ("10", 40), ("2b", 8)] if slow else PHASES
     out = []
