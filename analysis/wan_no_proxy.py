@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["iroh==2.0.0", "pynacl==1.6.2"]
+# dependencies = ["iroh==2.0.0", "pynacl==1.6.2", "psutil==7.2.2; sys_platform == 'win32'"]
 # ///
 """Start a single Oasis iroh CLI without inheriting HTTP or SOCKS proxies."""
 import os
