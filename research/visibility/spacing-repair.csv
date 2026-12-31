@@ -1,0 +1,3 @@
+gate,fixed_extra_at_192,blocked_position,after_extra,min_changes,attained_ns,upper_ns,chain_cut,min_slack_ns,required_reserve_ns
+early,838,-1,838,0,192,192,377,465,16
+original,685,62098,686,2,192,192,314,465,16
