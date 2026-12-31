@@ -14,6 +14,8 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 
 [独立网页访客](analysis/portal-pose.md#独立网页访客)已从单独解压的目录完成本机交接和恢复。访客通过 iroh 读取两个世界的动态物理位置，在主机确认物品归属。[访客进程退出后返回](analysis/portal-pose.md#访客进程退出后返回)已在 Windows 上验证。Mac 的 ARM64 依赖已预解析，实际双机游玩待测。
 
+[主机退出后继续](analysis/portal-pose.md#主机退出后继续)已在 Windows 上验证。可选存档保留两个世界各自的物理检查点及光球的持有席位。重开后角色从出生点进入，原来的临时演示仍然可用。
+
 [用 Zenoh 恢复舞台更新](analysis/zenoh-recovery.md) 直接调用官方缓存和补取接口。Windows 本机两条 QUIC 路径上，主路停发或关闭时共 64 份更新都在 50 ms 内收到。还未测受限上行和跨机表现。
 
 [12 月 31 日双机验收](analysis/lan-31.md) 已于 11:55 结束。两端完成双向 UDP 与 QUIC、世界状态故障恢复、单路与双路停发、限速及采样时序对照。两个世界均在 Windows 托管。
