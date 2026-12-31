@@ -26,6 +26,7 @@ NS = 10**9
 ALPN = b"oasis/paired-pose/1"
 HEAD = struct.Struct("!cBH")
 RELAY_POLICY = "default"
+TIMELINE = None
 MAX_AGE = 1800
 ROLES = ("mac", "win")
 
@@ -137,6 +138,7 @@ async def run_pair(conn, expected, side, scope):
     slow = ALPN.endswith(b"/slow")
     entries = plan(slow)
     sent, ack, seen = {}, {}, {}
+    submitted, replied = {}, {}
     invalid = duplicate = 0
 
     async def read():
@@ -156,7 +158,12 @@ async def run_pair(conn, expected, side, scope):
                     duplicate += 1
                 else:
                     seen[i] = now
-                    conn.send_datagram(HEAD.pack(b"A", which, i))
+                    response = HEAD.pack(b"A", which, i)
+                    if TIMELINE is not None:
+                        start = CLOCK()
+                    conn.send_datagram(response)
+                    if TIMELINE is not None:
+                        replied[i] = (start, CLOCK())
             elif kind == b"A" and which == side and len(data) == HEAD.size and i in sent:
                 if i in ack:
                     duplicate += 1
@@ -178,6 +185,8 @@ async def run_pair(conn, expected, side, scope):
             route = selected(conn)
             sent[i] = (CLOCK(), due, route)
             conn.send_datagram(frame)
+            if TIMELINE is not None:
+                submitted[i] = CLOCK()
         await asyncio.sleep((12 if slow else 4)+side)
     finally:
         reader.cancel()
@@ -193,6 +202,17 @@ async def run_pair(conn, expected, side, scope):
     if slow:
         report.update(mode="slow", freshness=freshness(entries, seen))
     report["relay_policy"] = RELAY_POLICY
+    if TIMELINE is not None:
+        # Only relative offsets. Incoming frames and outgoing ACK receipts
+        # at the same index belong to opposite directions.
+        report["timeline"] = dict(
+            run=TIMELINE, version=1,
+            sends=[[i, due-base, start-base, submitted[i]-base,
+                    ack[i][0]-base if i in ack else None]
+                   for i, (start, due, _) in sent.items()],
+            reads=[[i, at-base, replied[i][0]-base if i in replied else None,
+                    replied[i][1]-base if i in replied else None]
+                   for i, at in seen.items()])
     return report
 
 
@@ -339,6 +359,11 @@ async def paired(args, alpn):
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:2] == ["--timeline"]:
+            TIMELINE = sys.argv[2]
+            require(len(TIMELINE) == 16 and all(c in "0123456789abcdef" for c in TIMELINE),
+                    "expected a fresh 16-character lowercase hex run label")
+            del sys.argv[1:3]
         if "--aps1" in sys.argv[1:3]:
             RELAY_POLICY = "aps1-1"
             sys.argv.remove("--aps1")
