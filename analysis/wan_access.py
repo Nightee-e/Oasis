@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["iroh==2.0.0", "pynacl==1.6.2"]
+# dependencies = ["iroh==2.0.0", "pynacl==1.6.2", "psutil==7.2.2; sys_platform == 'win32'"]
 # ///
 """One isolated iroh endpoint. Observe its own relay socket, never publish addresses."""
 import asyncio
@@ -44,6 +44,14 @@ def interface(ip):
 
 
 def own_sockets():
+    if sys.platform == "win32":
+        import psutil
+        # The binding does not expose the native socket needed for SIO_TCP_INFO.
+        return [dict(peer=category(ipaddress.ip_address(c.raddr.ip)),
+                     https_port=c.raddr.port == 443, route="unknown",
+                     recent_ms=None, smoothed_ms=None)
+                for c in psutil.Process().net_connections(kind="tcp")
+                if c.status == psutil.CONN_ESTABLISHED and c.raddr]
     # On Darwin a duplicated descriptor allows read-only TCP_CONNECTION_INFO.
     # The local SDK's tcp_connection_info has rttcur and srtt (ms) at 40 and 44.
     if sys.platform != "darwin":
