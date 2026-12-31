@@ -1,0 +1,9 @@
+trial,machine,dialer,policy,stage,result,dial_us,duration_ms,selected,missed_events,first_attempts,attempts,direct,ip_added,limited,drops,samples,min_ms,p50_ms,max_ms
+time6,mac,1,disabled,dial,TimeoutError,15001246,,,,,,,,,,,,,
+time6,windows,0,disabled,accept,TimeoutError,,,,,,,,,,,,,,
+time7,mac,0,disabled,accept,TimeoutError,,,,,,,,,,,,,,
+time7,windows,1,disabled,dial,TimeoutError,14999322,,,,,,,,,,,,,
+time8,mac,1,default,idle,open,,30001,relay,0,1,3,0,0,0,0,31,610,610,671
+time8,windows,0,default,idle,open,,30012,relay,0,0,0,0,0,0,0,31,614,673,713
+time9,mac,1,aps1-1,idle,open,,30001,relay,0,1,3,0,0,0,0,31,830,1799,2014
+time9,windows,0,aps1-1,idle,open,,30011,relay,0,0,0,0,0,0,0,31,871,2211,2380
