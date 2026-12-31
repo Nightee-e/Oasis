@@ -35,6 +35,8 @@ def verify_guard(r):
 def validate(r,off):
     p = r["prep"]
     m = 2 if "risks" in r else r["mode"]
+    if "only" in r:
+        m = 1
     if "risks" in r:
         verify_guard(r)
     n = r["required"]

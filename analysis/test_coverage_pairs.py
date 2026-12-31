@@ -35,6 +35,15 @@ class Coverage(unittest.TestCase):
             with self.subTest(bad=bad),self.assertRaises(ValueError):
                 c.audit([self.rows[0],dict(r,**bad),*self.rows[2:]])
 
+    def test_partial_grants_are_paired_only_on_shared_positions(self):
+        rows = c.read(Path(__file__).with_name("access-windows.csv"))
+        self.assertEqual(len(c.audit(rows)),12)
+        for bad in (dict(only=0),dict(only_usable=29),dict(only_ok=29),dict(extra246=1),
+                    dict(common_ok=773),dict(common_coverage=665),
+                    dict(common_steady=167),dict(alt_steady=167),dict(alternate=665)):
+            with self.subTest(bad=bad),self.assertRaises(ValueError):
+                c.audit([dict(rows[0],**bad),*rows[1:]])
+
 
 if __name__=="__main__":
     unittest.main()
