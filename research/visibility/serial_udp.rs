@@ -3,6 +3,8 @@
 use super::*;
 use crate::frame_udp::{self, frame_codec::Frame};
 use std::sync::{atomic::AtomicU64, OnceLock};
+#[path = "ingress_udp.rs"]
+mod ingress_udp;
 #[path = "nested_udp.rs"]
 pub(crate) mod nested_udp;
 
@@ -67,6 +69,7 @@ enum Mode<'a> {
     Guard(&'a [u64], bool),
     Progress(&'a [u64], bool),
     Prune(&'a [u64], bool),
+    Ordered(&'a [u64], &'a ingress_udp::Launches),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -148,7 +151,12 @@ fn measure(
     policy: Policy,
     mode: Mode<'_>,
 ) -> Capture {
+    let order = match mode {
+        Mode::Ordered(_, plan) => Some(plan),
+        _ => None,
+    };
     let (mode, progress, prune) = match mode {
+        Mode::Ordered(limits, _) => (Mode::Guard(limits, true), Some(true), None),
         Mode::Progress(limits, on) => (Mode::Guard(limits, true), Some(on), None),
         Mode::Prune(limits, on) => (Mode::Guard(limits, true), Some(true), Some(on)),
         _ => (mode, None, None),
@@ -191,7 +199,7 @@ fn measure(
         thread::scope(|s| {
             let reader = s.spawn(|| {
                 udp::receive_into(rx, base, packets, &done, |id, bytes| {
-                    assert_eq!(udp::lane(id, 2), lane);
+                    assert_eq!(order.map_or_else(|| udp::lane(id, 2), |p| p.position(id) % 2), lane);
                     let i = compact(id);
                     payload[i].set(*bytes).unwrap();
                     ready[i].store(clock(), Ordering::Release);
@@ -202,11 +210,17 @@ fn measure(
             let mut packed = Vec::with_capacity(if record_pack { ALL / 2 } else { 0 });
             let mut work = Vec::with_capacity(if prune.is_some() { ALL / 2 } else { 0 });
             assert!(clock() < udp::tick(0) - 9 * TICK);
-            for c in 0..FRAMES {
-                let raw = &frames[c * K * 8..(c + 1) * K * 8];
-                for g in (lane..K).step_by(2) {
-                    let nominal = c * 100 + usize::from(m.phase[g]);
-                    let enter = wait(udp::tick(nominal) - 9 * TICK);
+            for cycle in 0..FRAMES {
+                for slot in (lane..K).step_by(2) {
+                    let (c, g, target) = if let Some(plan) = order {
+                        let (c, g, ns) = plan.lanes[lane][cycle * (K / 2) + slot / 2];
+                        (c, g, ns * NS)
+                    } else {
+                        let nominal = cycle * 100 + usize::from(m.phase[slot]);
+                        (cycle, slot, udp::tick(nominal) - 9 * TICK)
+                    };
+                    let raw = &frames[c * K * 8..(c + 1) * K * 8];
+                    let enter = wait(target);
                     if prune == Some(true)
                         && nested_udp::progress_udp::expired(enter, cutoff[g * FRAMES + c])
                     {
@@ -434,7 +448,7 @@ fn measure(
                 impact.extend([failed, missing - cuts]);
                 impact.extend(nested_udp::progress_udp::detail(
                     jobs, limits, &fate, &ready, &stamps,
-                    sources.each_ref().map(|v| v.2.as_slice()), &sinks,
+                    sources.each_ref().map(|v| v.2.as_slice()), &sinks, order,
                 ));
                 if let Some(extra) = ingress {
                     impact.extend(extra);

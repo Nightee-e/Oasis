@@ -61,6 +61,7 @@ pub(in super::super) fn detail(
     stamps: &[u64],
     packed: [&[u64]; 2],
     sinks: &[(Vec<u64>, Vec<u64>, usize)],
+    order: Option<&ingress_udp::Launches>,
 ) -> Vec<usize> {
     let on = !packed[0].is_empty();
     assert_eq!(sinks.len(), 2);
@@ -78,7 +79,12 @@ pub(in super::super) fn detail(
             mandatory[i] = Fate::Unselected;
         }
         if on {
-            let at = packed[lane][pack_index(job.id)];
+            let at = if let Some(plan) = order {
+                let rank = plan.position(job.id);
+                packed[rank % 2][rank / 2]
+            } else {
+                packed[lane][pack_index(job.id)]
+            };
             let arrival = ready[i].load(Ordering::Relaxed);
             assert!(arrival == 0 || at <= arrival);
             if fate[i] == Fate::LateInput {
@@ -108,13 +114,20 @@ pub(in super::super) fn detail(
     let mut gaps = [0; 5];
     gaps[2] = gap(stamps);
     for lane in 0..2 {
-        let arrivals: Vec<_> = ready
-            .chunks_exact(FRAMES)
-            .skip(lane)
-            .step_by(2)
-            .flatten()
-            .map(|v| v.load(Ordering::Relaxed))
-            .collect();
+        let arrivals: Vec<_> = if let Some(plan) = order {
+            plan.lanes[lane]
+                .iter()
+                .map(|&(c, g, _)| ready[g * FRAMES + c].load(Ordering::Relaxed))
+                .collect()
+        } else {
+            ready
+                .chunks_exact(FRAMES)
+                .skip(lane)
+                .step_by(2)
+                .flatten()
+                .map(|v| v.load(Ordering::Relaxed))
+                .collect()
+        };
         gaps[0] = gaps[0].max(gap(packed[lane]));
         gaps[1] = gaps[1].max(gap(&arrivals));
         gaps[3] = gaps[3].max(gap(&sinks[lane].0));
@@ -196,25 +209,40 @@ pub(in super::super) fn ingress(
     row
 }
 
-pub(crate) fn run(input: &Path, prior: &Path, root: &Path, partial: bool, prune: bool) {
+pub(crate) fn run(
+    input: &Path,
+    prior: &Path,
+    root: &Path,
+    partial: bool,
+    prune: bool,
+    launches: Option<&Path>,
+) {
     let (m, _) = load(input);
     let cases = [0, 1].map(|p| {
         let [required, mixed, full] = plans(prior, root, &m, p);
+        let orders = launches.map(|dir| ingress_udp::load_pair(dir, p, &m, &required));
         let jobs = if partial { mixed } else { full };
         let mut keep = vec![false; ALL];
         for j in required {
             keep[compact(j.id)] = true;
         }
         let bounds = limits(&jobs, |j| keep[compact(j.id)]);
-        (jobs, keep, bounds)
+        (jobs, keep, bounds, orders)
     });
     let packets = udp::packets();
     let frames = frames();
-    let columns = format!("{GUARD}{EXTRA}{},partial", if prune { PRUNE } else { "" });
+    let more = if prune {
+        PRUNE
+    } else if launches.is_some() {
+        ",rerouted"
+    } else {
+        ""
+    };
+    let columns = format!("{GUARD}{EXTRA}{more},partial");
     println!("{HEADER}{columns}");
     for trial in 0..6 {
         for prep in [trial % 2, 1 - trial % 2] {
-            let (jobs, keep, bounds) = &cases[prep];
+            let (jobs, keep, bounds, orders) = &cases[prep];
             let first = (trial + prep) % 2;
             let pair = [first, 1 - first];
             let captures = pair.map(|v| {
@@ -225,12 +253,17 @@ pub(crate) fn run(input: &Path, prior: &Path, root: &Path, partial: bool, prune:
                     &packets,
                     2,
                     Policy::Skip,
-                    if prune {
+                    if let Some(plans) = orders {
+                        Mode::Ordered(bounds, &plans[v])
+                    } else if prune {
                         Mode::Prune(bounds, v == 1)
                     } else {
                         Mode::Progress(bounds, v == 1)
                     },
                 );
+                if let Some(plans) = orders {
+                    c.impact.push(plans[v].moved);
+                }
                 c.impact.push(usize::from(partial));
                 assert_eq!(c.impact.len(), columns.matches(',').count());
                 c
