@@ -134,6 +134,7 @@ struct Capture {
     fate: Vec<Fate>,
     seven: Vec<bool>,
     impact: Vec<usize>,
+    stamps: Vec<u64>,
 }
 
 fn measure(
@@ -379,8 +380,9 @@ fn measure(
             fate.iter().filter(|&&v| v == Fate::Skipped).count()
         );
         let mut impact = Vec::new();
+        let mut stamps = Vec::new();
         if let Mode::Guard(limits, protect) = mode {
-            let stamps: Vec<_> = release.iter().map(|x| x.load(Ordering::Acquire)).collect();
+            stamps = release.iter().map(|x| x.load(Ordering::Acquire)).collect();
             let counters = nested_udp::pressure(jobs, limits, &stamps, &fate);
             if protect {
                 assert_eq!(counters[1], 0);
@@ -392,6 +394,7 @@ fn measure(
             fate,
             seven,
             impact,
+            stamps,
         };
     }
     if mode == Mode::Loss {
@@ -437,6 +440,7 @@ fn measure(
         fate,
         seven,
         impact: Vec::new(),
+        stamps: Vec::new(),
     }
 }
 

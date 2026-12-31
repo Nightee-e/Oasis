@@ -1,6 +1,8 @@
 //! Same mandatory IDs, times and input stream in every arm. Group three
 //! captures before reporting, since the reference may be measured last.
 use super::*;
+#[path = "fair_udp.rs"]
+pub(crate) mod fair_udp;
 #[allow(dead_code)]
 #[path = "nested_calendar.rs"]
 mod nested_calendar;
@@ -209,6 +211,7 @@ fn report<const N: usize>(
             fate,
             seven,
             impact,
+            ..
         },
     ) in order.into_iter().zip(&captures)
     {
