@@ -1,9 +1,13 @@
 """Independent small enumerations of legal schedules under two nested masks."""
 from itertools import permutations, product
+from pathlib import Path
 from random import Random
+import sys
 import unittest
 
 import bilateral as b
+import coverage_pairs as check
+import access_positions as pos
 
 
 class BilateralTests(unittest.TestCase):
@@ -52,5 +56,30 @@ class BilateralTests(unittest.TestCase):
                 self.assertEqual({plan[i] for i in old},got)
 
 
+def verify(src,dst):
+    case = unittest.TestCase()
+    for i,gate in enumerate(("original","early")):
+        full,partial,common,only,exclusive,shared = check.KEPT[i]
+        old,new = [pos.slots(p,gate) for p in (src,dst)]
+        slots = old.keys()&new.keys()
+        case.assertTrue(all(old[h]==new[h] for h in slots))
+        case.assertEqual({k for k,v in old.values()},{k for k,v in new.values()})
+        for m,(p,records) in enumerate(((src,old),(dst,new))):
+            _,good = b.a.masks(p,gate)
+            approved = b.a.receiver(b.a.sender(good))
+            case.assertEqual(len(good),(600,747)[i])
+            case.assertEqual(len(approved),shared+exclusive[m])
+            case.assertEqual(len(b.a.groups(good)),full[m])
+            case.assertEqual(len(b.a.groups(approved)),partial[m])
+            case.assertEqual(len(records.keys()-slots),only*4)
+            case.assertEqual(len(pos.hits(records,slots)),common[m]*4)
+            case.assertEqual(sum(pos.hits(records,slots).values()),shared*4)
+            case.assertEqual(sum(pos.hits(records,records.keys()-slots).values()),exclusive[m]*4)
+        print(gate,"identical shared assignments",len(slots))
+
+
 if __name__=="__main__":
-    unittest.main()
+    if len(sys.argv)==3 and all(Path(p).is_dir() for p in sys.argv[1:]):
+        verify(*map(Path,sys.argv[1:]))
+    else:
+        unittest.main()

@@ -44,6 +44,19 @@ class Coverage(unittest.TestCase):
             with self.subTest(bad=bad),self.assertRaises(ValueError):
                 c.audit([dict(rows[0],**bad),*rows[1:]])
 
+    def test_kept_measurements_require_their_own_position_counts(self):
+        for name in ("full","access"):
+            rows = c.read(Path(__file__).with_name("kept-"+name+"-windows.csv"))
+            self.assertEqual(len(c.audit(rows,kept=True)),12)
+            with self.assertRaises(ValueError):
+                c.audit(rows)
+            for key in (("only","only_usable","common_ok") if name=="access"
+                        else ("possible","usable","extra246")):
+                with self.subTest(key=key),self.assertRaises(ValueError):
+                    c.audit([rows[0],dict(rows[1],**{key:9999}),*rows[2:]],kept=True)
+        with self.assertRaises(ValueError):
+            c.audit(self.rows,kept=True)
+
 
 if __name__=="__main__":
     unittest.main()
