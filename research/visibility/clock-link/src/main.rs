@@ -65,6 +65,7 @@ fn socket(c: &Config) -> Result<UdpSocket> {
 
 #[derive(Clone, Copy)]
 struct Slot {
+    shift: Option<u64>,
     group: usize,
     sample_at: u64,
     at: u64,
@@ -97,6 +98,7 @@ fn schedule() -> Vec<Slot> {
         for lap in 0..4 {
             for &(cycle, start) in &ticks {
                 v.push(Slot {
+                    shift: None,
                     group: GROUP,
                     sample_at: (segment as u64 * 4 + lap) * NS + start,
                     at: (segment as u64 * 4 + lap) * NS + start,
@@ -118,7 +120,17 @@ fn anchor(slot: usize) -> Anchor {
     }
 }
 fn sample(s: Slot, k: usize) -> Frame {
-    frame_udp::sample(s.cycle * 10000 + s.group * 8 + k, 90)
+    let id = s.group * 8 + k;
+    if let Some(offset) = s.shift {
+        // Generate the moving fixture at the newly scheduled capture time.
+        // Preserve the nominal generation ID for gap and deadline accounting.
+        let micros = (s.sample_at + offset - s.segment as u64 * 8 * NS) / 1000;
+        let mut frame = frame_udp::sample(micros as usize * 10_000 + id, 1_000_000);
+        frame.seq = ((id as u64) << 32) + s.cycle as u64;
+        frame
+    } else {
+        frame_udp::sample(s.cycle * 10000 + id, 90)
+    }
 }
 fn encode(s: Slot) -> Vec<u8> {
     let mut p = Vec::with_capacity(12 + s.width * 50);
@@ -224,8 +236,11 @@ fn pct(mut v: Vec<u64>, q: usize) -> Option<u64> {
     Some(v[(v.len() * q - 1) / 100])
 }
 fn run(socket: &dyn Channel, auth: &Auth) -> Result<()> {
-    let bounded = matches!(auth.mode, b'T' | b'V');
-    let slots = if bounded {
+    let capture = matches!(auth.mode, b'Y' | b'Z');
+    let bounded = capture || matches!(auth.mode, b'T' | b'V');
+    let slots = if capture {
+        bounds::captures()
+    } else if bounded {
         bounds::schedule()
     } else {
         schedule()
@@ -233,6 +248,7 @@ fn run(socket: &dyn Channel, auth: &Auth) -> Result<()> {
     let base = Instant::now();
     let n = slots.len();
     let mut times = vec![(0u64, 0u64, 0u64, false); n];
+    let mut prepared = vec![0u64; n];
     let received: Vec<_> = (0..n).map(|_| AtomicU64::new(0)).collect();
     let acks: Vec<_> = (0..n).map(|_| AtomicU64::new(0)).collect();
     let stamps: Vec<_> = (0..n).map(|_| AtomicU64::new(0)).collect();
@@ -296,10 +312,15 @@ fn run(socket: &dyn Channel, auth: &Auth) -> Result<()> {
         let start = elapsed(base) + NS / 2;
         for (i, &s) in slots.iter().enumerate() {
             let due = start + s.at;
-            wait_until(base, due);
+            let capture_due = s.shift.map_or(due, |d| start + s.sample_at + d);
+            wait_until(base, capture_due);
             let call = elapsed(base);
             let msg = auth.seal(b'D', i, &encode(s));
-            let after = elapsed(base);
+            prepared[i] = elapsed(base);
+            if capture {
+                wait_until(base, due);
+            }
+            let after = if capture { elapsed(base) } else { prepared[i] };
             let accepted = socket.send(&msg);
             times[i] = (due, call, after, accepted);
         }
@@ -308,7 +329,9 @@ fn run(socket: &dyn Channel, auth: &Auth) -> Result<()> {
         Ok(start)
     })?;
     if bounded {
-        return bounds::report(auth, start, &slots, &times, &acks, &stamps, &received);
+        return bounds::report(
+            auth, start, &slots, &times, &acks, &stamps, &received, &prepared,
+        );
     }
     for segment in 0..6 {
         let mut rtt = vec![];
@@ -360,7 +383,7 @@ fn run(socket: &dyn Channel, auth: &Auth) -> Result<()> {
 fn start() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.len() != 3 {
-        return Err("usage: mac|win udp|quic|udp-clock|quic-clock|shaped run-number");
+        return Err("usage: mac|win udp|quic|udp-clock|quic-clock|shaped|udp-capture|quic-capture run-number");
     }
     let who = match args[0].as_str() {
         "mac" => 0,
@@ -373,6 +396,8 @@ fn start() -> Result<()> {
         "udp-clock" => b'T',
         "quic-clock" => b'V',
         "shaped" => b'L',
+        "udp-capture" => b'Y',
+        "quic-capture" => b'Z',
         _ => return Err("mode"),
     };
     let run_id = args[2].parse::<u8>().map_err(|_| "run number")?;
@@ -384,7 +409,7 @@ fn start() -> Result<()> {
         .map_err(|_| "clock")?
         .as_secs();
     if clock
-        + (if matches!(mode, b'Q' | b'V' | b'L') {
+        + (if matches!(mode, b'Q' | b'V' | b'L' | b'Z') {
             310
         } else {
             180
@@ -401,7 +426,7 @@ fn start() -> Result<()> {
         who,
     };
     let socket = socket(&c)?;
-    if matches!(mode, b'Q' | b'V' | b'L') {
+    if matches!(mode, b'Q' | b'V' | b'L' | b'Z') {
         tunnel::trial(socket, &auth)
     } else {
         run(&socket, &auth)
