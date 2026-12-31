@@ -1,0 +1,274 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["iroh==2.0.0", "pynacl==1.6.2"]
+# ///
+"""One approved pair only. Temporary iroh identities. No raw peer metadata in results."""
+import asyncio
+import base64
+from collections import Counter
+import json
+import math
+import os
+from pathlib import Path
+import struct
+import sys
+import time
+
+import iroh
+from nacl.public import PrivateKey, PublicKey, SealedBox
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from lan_pose import samples, schedule
+
+CLOCK = time.monotonic_ns
+NS = 10**9
+ALPN = b"oasis/paired-pose/1"
+HEAD = struct.Struct("!cBH")
+MAX_AGE = 1800
+ROLES = ("mac", "win")
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def public(key):
+    return key.public().to_bytes().hex()
+
+
+def peer(text):
+    require(len(text) == 64 and text == text.lower(), "public id")
+    return iroh.EndpointId.from_bytes(bytes.fromhex(text))
+
+
+def make_key(name):
+    """Use a new file in a private temporary directory. Output public ID only."""
+    key = iroh.SecretKey.generate()
+    inbox = PrivateKey.generate()
+    fd = os.open(name, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(b"oasis/wan/1\0"+struct.pack("!Q", int(time.time()))+key.to_bytes()+bytes(inbox))
+    print(public(key), bytes(inbox.public_key).hex(), flush=True)
+
+
+def take_key(name):
+    path = Path(name)
+    require(not path.is_symlink() and path.is_file(), "key path")
+    raw = path.read_bytes()
+    prefix = b"oasis/wan/1\0"
+    require(raw.startswith(prefix) and len(raw) == len(prefix)+72, "wrong file")
+    created = struct.unpack("!Q", raw[len(prefix):-64])[0]
+    path.unlink()
+    require(0 <= time.time()-created < MAX_AGE, "expired")
+    return iroh.SecretKey.from_bytes(raw[-64:-32]), PrivateKey(raw[-32:])
+
+
+def plan():
+    slots = schedule()
+    entries = [("warm", i*NS//8) for i in range(8)]
+    for j, hz in enumerate((34, 45, 90)):
+        base = j*4*NS
+        entries.extend((str(hz), (j+1)*NS+t-base) for t in slots if base <= t < base+NS)
+    require(len(entries) == 177 and entries[-1][1] < 4*NS, "schedule changed")
+    return entries
+
+
+def selected(conn):
+    kinds = ["relay" if p.is_relay else "ip" if p.is_ip else "unknown"
+             for p in conn.paths() if p.is_selected]
+    return kinds[0] if len(kinds) == 1 else "unknown"
+
+
+def quantile(values, pct):
+    if not values:
+        return None
+    ns = sorted(values)[math.ceil(len(values)*pct/100)-1]
+    return (ns+999)//1000
+
+
+def summary(entries, sent, recv, ack, duplicate, invalid):
+    phases = []
+    for hz in ("warm", "34", "45", "90"):
+        group = [i for i, (h, _) in enumerate(entries) if h == hz]
+        done = [i for i in group if i in ack]
+        rtt = [ack[i][0]-sent[i][0] for i in done]
+        elapsed = [ack[i][0]-sent[i][1] for i in done]
+        phases.append(dict(hz=hz, planned=len(group), sent=sum(i in sent for i in group),
+                           received=sum(i in recv for i in group), ack=len(done),
+                           send_path=dict(Counter(sent[i][2] for i in group if i in sent)),
+                           ack_path=dict(Counter(ack[i][1] for i in done)),
+                           rtt_us=[quantile(rtt, p) for p in (50, 95, 100)],
+                           launch_p95_us=quantile([sent[i][0]-sent[i][1]
+                                                    for i in group if i in sent], 95),
+                           slot_ack_8ms=sum(x <= 8_000_000 for x in elapsed),
+                           slot_ack_50ms=sum(x <= 50_000_000 for x in elapsed)))
+    return dict(phases=phases, duplicates=duplicate, invalid=invalid)
+
+
+async def run_pair(conn, expected, side, scope):
+    require(conn.remote_id().to_bytes() == expected.to_bytes() and conn.alpn() == ALPN,
+            "wrong peer or protocol")
+    require((conn.max_datagram_size() or 0) >= HEAD.size+412, "MTU")
+    here = samples(ROLES[side])
+    there = samples(ROLES[1-side])
+    entries = plan()
+    sent, ack, seen = {}, {}, set()
+    invalid = duplicate = 0
+
+    async def read():
+        nonlocal invalid, duplicate
+        for _ in range(3*len(entries)):
+            data = await conn.read_datagram()
+            now = CLOCK()
+            if len(data) < HEAD.size:
+                invalid += 1
+                continue
+            kind, which, i = HEAD.unpack_from(data)
+            if i >= len(entries):
+                invalid += 1
+            elif (kind == b"D" and which == 1-side
+                  and data[HEAD.size:] == there[i % len(there)]):
+                if i in seen:
+                    duplicate += 1
+                else:
+                    seen.add(i)
+                    conn.send_datagram(HEAD.pack(b"A", which, i))
+            elif kind == b"A" and which == side and len(data) == HEAD.size and i in sent:
+                if i in ack:
+                    duplicate += 1
+                else:
+                    ack[i] = (now, selected(conn))
+            else:
+                invalid += 1
+
+    reader = asyncio.create_task(read())
+    base = CLOCK()+25_000_000
+    try:
+        for i, (_, offset) in enumerate(entries):
+            due = base+offset
+            await asyncio.sleep(max(0, due-CLOCK())/NS)
+            frame = HEAD.pack(b"D", side, i)+here[i % len(here)]
+            route = selected(conn)
+            sent[i] = (CLOCK(), due, route)
+            conn.send_datagram(frame)
+        await asyncio.sleep(4 if side == 0 else 5)
+    finally:
+        reader.cancel()
+        try:
+            await reader
+        except asyncio.CancelledError:
+            pass
+        except iroh.IrohError:
+            # The other side may finish draining first. Retain missing ACKs.
+            if len(sent) != len(entries):
+                raise
+    return dict(scope=scope, role=ROLES[side], **summary(entries, sent, seen, ack, duplicate, invalid))
+
+
+async def endpoint(secret, loop=False):
+    builder = iroh.EndpointBuilder()
+    builder.apply_minimal()
+    builder.alpns([ALPN])
+    builder.secret_key(secret.to_bytes())
+    if loop:
+        builder.bind_addr("127.0.0.1:0")
+    else:
+        builder.relay_mode(iroh.RelayMode.default_mode())
+    ep = await builder.bind()
+    try:
+        if not loop:
+            await asyncio.wait_for(ep.online(), 20)
+        return ep
+    except BaseException:
+        await ep.close()
+        raise
+
+
+async def serve(ep, expected, scope):
+    for _ in range(5):
+        incoming = await ep.accept_next()
+        if incoming is None:
+            break
+        try:
+            accepted = await asyncio.wait_for(incoming.accept(), 4)
+            conn = await asyncio.wait_for(accepted.connect(), 8)
+        except (asyncio.TimeoutError, iroh.IrohError):
+            continue
+        if conn.remote_id().to_bytes() != expected.to_bytes() or conn.alpn() != ALPN:
+            conn.close(1, b"wrong peer")
+            continue
+        return await run_pair(conn, expected, 1, scope)
+    raise RuntimeError("no matching peer")
+
+
+async def join(ep, addr, scope):
+    conn = await asyncio.wait_for(ep.connect(addr, ALPN), 25)
+    return await run_pair(conn, addr.id(), 0, scope)
+
+
+async def same_machine(loop):
+    scope = "mac-loopback" if loop else "mac-relay-bootstrap"
+    host = await endpoint(iroh.SecretKey.generate(), loop)
+    try:
+        client = await endpoint(iroh.SecretKey.generate(), loop)
+        try:
+            if loop:
+                addresses = [x for x in host.bound_sockets() if x.startswith("127.")]
+                require(addresses, "need loopback")
+                addr = iroh.EndpointAddr(host.id(), None, addresses)
+            else:
+                require(host.addr().relay_url() is not None, "relay")
+                addr = iroh.EndpointAddr(host.id(), host.addr().relay_url(), [])
+            return await asyncio.gather(serve(host, client.id(), scope), join(client, addr, scope))
+        finally:
+            await client.close()
+    finally:
+        await host.close()
+
+
+async def trial(args):
+    scope = "paired-iroh"
+    if args in (["loop"], ["bootstrap"]):
+        return await same_machine(args == ["loop"])
+    relays = sorted(iroh.RelayMode.default_mode().relay_map().urls())
+    if len(args) == 3 and args[0] == "host":
+        expected = peer(args[1])
+        target = PublicKey(bytes.fromhex(args[2]))
+        key = iroh.SecretKey.generate()
+        ep = await endpoint(key)
+        try:
+            relay = ep.addr().relay_url()
+            require(relay in relays, "default relay")
+            msg = json.dumps([args[1], public(key), relay], separators=(",", ":")).encode()
+            sealed = base64.urlsafe_b64encode(SealedBox(target).encrypt(msg)).decode()
+            print("OASIS-WAN1", sealed, flush=True)
+            return [await asyncio.wait_for(serve(ep, expected, scope), 240)]
+        finally:
+            await ep.close()
+    if len(args) == 3 and args[0] == "join":
+        # Only use a reply from the agreed collaborator. A sealed box hides
+        # contents but does not establish sender identity on its own.
+        key, inbox = take_key(args[1])
+        encoded = base64.b64decode(args[2], altchars=b"-_", validate=True)
+        recipient, name, url = json.loads(SealedBox(inbox).decrypt(encoded))
+        require(recipient == public(key) and url in relays, "wrong recipient or relay")
+        remote = peer(name)
+        ep = await endpoint(key)
+        try:
+            return [await join(ep, iroh.EndpointAddr(remote, url, []), scope)]
+        finally:
+            await ep.close()
+    raise ValueError("expected loop, bootstrap, host PEER INBOX, or join FILE SEALED")
+
+
+if __name__ == "__main__":
+    try:
+        if len(sys.argv) == 3 and sys.argv[1] == "prepare":
+            make_key(sys.argv[2])
+        else:
+            for report in asyncio.run(asyncio.wait_for(trial(sys.argv[1:]), 275)):
+                print(json.dumps(report, separators=(",", ":")), flush=True)
+    except Exception as exc:
+        print("Trial stopped", type(exc).__name__, file=sys.stderr)
+        raise SystemExit(1)
