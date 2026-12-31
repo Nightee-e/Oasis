@@ -5,6 +5,17 @@ import progress_pairs as p
 
 
 class ProgressTests(unittest.TestCase):
+    def test_deliberate_skips_cannot_count_as_success_or_network_loss(self):
+        for kind in ("full","access"):
+            path = Path(__file__).with_name("prune-"+kind+"-windows.csv")
+            rows = p.read(path)
+            self.assertEqual(len(p.audit(rows)),12)
+            for field in ("cut_required","cut_optional","queued_late","in_pack_late",
+                          "before_late","after_pack_loss","source_missing","pack_max_ns"):
+                with self.subTest(field=field),self.assertRaises(ValueError):
+                    value = 0 if field=="pack_max_ns" else 10**8
+                    p.audit([rows[0],dict(rows[1],**{field:value}),*rows[2:]])
+
     def test_separate_elapsed_bounds_and_censored_edges(self):
         p.interval(1,11_111_111)
         p.interval(91,1_012_000_000)

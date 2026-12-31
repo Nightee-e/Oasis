@@ -12,11 +12,15 @@ GAPS = "pack_gap_ns ready_gap_ns release_gap_ns call_gap_ns decode_gap_ns".split
 EXTRA = ("source_failed source_missing w_group w_first".split()+["w_"+b for b in BINS]+
          "packed_late after_pack w_packed_late w_after_pack".split()+GAPS+
          "miss_group miss_first miss_len miss_span_ns gap_group gap_before gap_after gap_ns".split()+
-         ["miss_"+b for b in BINS]+["miss_packed_late","miss_after_pack","partial"])
+         ["miss_"+b for b in BINS]+["miss_packed_late","miss_after_pack"])
+PRUNE = ("cut_required cut_optional before_late queued_late in_pack_late after_pack_loss "
+         "resume_gap_ns pack_max_ns send_max_ns").split()
 
 
 def read(path):
-    return n.base["read"](path,n.FIELDS+n.GUARD+EXTRA)
+    with path.open(encoding="ascii") as stream:
+        prune = ",cut_required," in stream.readline()
+    return n.base["read"](path,n.FIELDS+n.GUARD+EXTRA+(PRUNE if prune else [])+["partial"])
 
 
 def interval(generations,ns):
@@ -29,8 +33,18 @@ def audit(rows):
     pairs = n.audit(rows)
     for r in rows:
         check(r["partial"] in (0,1) and r["partial"]==rows[0]["partial"],"permission")
+        prune = "cut_required" in r
+        cut,opt = r.get("cut_required",0),r.get("cut_optional",0)
         missing = r["source_missing"]+r["source_failed"]
-        check(r["absent"]<=missing<=450000-r["required"]+r["absent"],"first hop")
+        check(0<=r["absent"]-cut<=missing<=450000-r["required"]-opt+r["absent"]-cut,"first hop")
+        if prune:
+            check(cut==r["before_late"]*r["mode"] and opt<=r["optional"]*r["mode"],"skips")
+            check(r["queued_late"]<=r["before_late"] and r["pack_max_ns"]>0 and
+                  r["send_max_ns"]>0,"worker timing")
+            check(r["before_late"]+r["in_pack_late"]+r["after_pack_loss"]==
+                  r["late_input"]+r["absent"],"ingress losses")
+            check(r["after_pack"]<=r["after_pack_loss"] and
+                  r["packed_late"]<=r["before_late"]-cut+r["in_pack_late"],"late attribution")
         check(r["w_group"]<1250 and r["w_first"]<=270 and r["w_timely"]==r["floor8"],"worst")
         limits = [10+r["prep"],r["absent"],r["late_input"],r["missed_gate"],r["skipped"],
                   r["failed"],0,r["lost"],r["late"],r["main8"]]
@@ -40,11 +54,12 @@ def audit(rows):
         check(r["miss_timely"]==r["miss_late_call"]==0,"streak contains success")
         for prefix,length in (("w_",90),("miss_",size)):
             check(sum(r[prefix+k] for k in BINS)==length,"bins")
+        traced = prune or r["mode"]
         for prefix in ("","w_","miss_"):
             check(r[prefix+"packed_late"]+r[prefix+"after_pack"]==
-                  r["mode"]*r[prefix+"late_input"],"pack split")
+                  traced*r[prefix+"late_input"],"pack split")
         check(all(r["w_"+k]<=r[k] for k in ("packed_late","after_pack")),"window split")
-        check((r["pack_gap_ns"]>0)==bool(r["mode"]),"probe state")
+        check((r["pack_gap_ns"]>0)==bool(traced),"probe state")
         span = r["miss_span_ns"]
         if start>0 and start+size<360:
             interval(size+1,span)
@@ -90,13 +105,19 @@ def report(path,root):
     if root:
         verify_layout(rows,root)
     print(path,"partial",rows[0]["partial"])
-    fields = "main8 groups8 total_groups extra8 late_input packed_late after_pack missed_gate skipped late".split()
-    print("mode",*fields,"min_floor max_run max_gap_ns",*GAPS)
+    fields = ("main8 groups8 total_groups extra8 absent late_input packed_late after_pack "
+              "missed_gate skipped late source_failed source_missing").split()
+    peaks = GAPS
+    if "cut_required" in rows[0]:
+        fields += PRUNE[:6]
+        peaks = GAPS+PRUNE[6:]
+    print("mode",*fields,"min_floor max_run max_gap_ns",*peaks)
     for m in (0,1):
         group = [pair[m] for pair in pairs.values()]
         total = sum((Counter(r) for r in group),Counter())
         print(m,*(total[k] for k in fields),min(r["floor8"] for r in group),
-              *(max(r[k] for r in group) for k in ["miss_len","gap_ns"]+GAPS))
+              *(max(r[k] for r in group) for k in ["miss_len","gap_ns"]+peaks))
+        print("entry losses",total["late_input"]+total["absent"])
         print("worst sums",*[total["w_"+k] for k in BINS+["packed_late","after_pack"]])
     for field in ("groups8","main8","late_input","total_run","gap_ns"):
         print(field,"on-off",*[pair[1][field]-pair[0][field] for pair in pairs.values()])
