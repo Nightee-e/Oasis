@@ -1,5 +1,7 @@
 //! Six loopback nodes. A and B take turns serving the public edge to C.
 use super::*;
+#[path = "source.rs"]
+mod source;
 
 #[derive(Clone, Copy, Debug)]
 enum Switch {
