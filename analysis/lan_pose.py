@@ -56,6 +56,20 @@ def read(key,peer,packet):
         return kind,i,body[4:]
 
 
+def statistics(planned,called,acks,received):
+    def pct(values,p):
+        return values[(len(values)*p-1)//100] if values else None
+    rtt = sorted(a-c for a,c in zip(acks,called) if a)
+    seen = sorted(t for t in received if t)
+    delays = sorted(c-s for c,s in zip(called,planned))
+    return dict(attempted=len(called),received=len(seen),ack=len(rtt),
+                ack8=sum(t<=8000000 for t in rtt),
+                plan_ack8=sum(a-s<=8000000 for a,s in zip(acks,planned) if a),
+                p50_ns=pct(rtt,50),p95_ns=pct(rtt,95),max_ns=pct(rtt,100),
+                late95_ns=pct(delays,95),late_max_ns=delays[-1],
+                gap_ns=max((b-a for a,b in zip(seen,seen[1:])),default=None))
+
+
 def run(sock,role,key):
     me,peer = (b"W",b"M") if role=="win" else (b"M",b"W")
     src = samples(role)
@@ -70,15 +84,20 @@ def run(sock,role,key):
     def send(kind,i=0,payload=b""):
         try:
             sock.send(encode(key,me,kind,i,payload))
-        except (ConnectionRefusedError,ConnectionResetError):
-            pass
+        except (ConnectionRefusedError,ConnectionResetError,BrokenPipeError):
+            if ready.is_set():
+                raise
 
     def receive():
         try:
             while not done.is_set():
                 try:
                     packet = sock.recv(512)
-                except (TimeoutError,socket.timeout,ConnectionRefusedError,ConnectionResetError):
+                except (TimeoutError,socket.timeout):
+                    continue
+                except (ConnectionRefusedError,ConnectionResetError,BrokenPipeError):
+                    if ready.is_set():
+                        raise
                     continue
                 msg = read(key,peer,packet)
                 if msg is None:
@@ -118,15 +137,9 @@ def run(sock,role,key):
     if errors:
         raise OSError("receive failed")
     for lo,hi,hz in ((0,136,34),(136,316,45),(316,count,90)):
-        rtt = sorted(acks[i]-called[i] for i in range(lo,hi) if acks[i])
-        seen = sorted(t for t in received[lo:hi] if t)
-        delays = sorted(called[i]-start-times[i] for i in range(lo,hi))
-        def pct(values,p):
-            return values[(len(values)*p-1)//100] if values else None
-        print(json.dumps(dict(role=role,hz=hz,attempted=hi-lo,received=len(seen),
-              ack=len(rtt),ack8=sum(t<=8000000 for t in rtt),p50_ns=pct(rtt,50),
-              p95_ns=pct(rtt,95),max_ns=pct(rtt,100),late95_ns=pct(delays,95),
-              late_max_ns=delays[-1],gap_ns=max((b-a for a,b in zip(seen,seen[1:])),default=None))))
+        planned = [start+t for t in times[lo:hi]]
+        result = statistics(planned,called[lo:hi],acks[lo:hi],received[lo:hi])
+        print(json.dumps(dict(role=role,hz=hz,**result)))
 
 
 def main():

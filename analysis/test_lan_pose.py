@@ -1,8 +1,31 @@
+import json
 import unittest
 import lan_pose as lan
 
 
 class LanPose(unittest.TestCase):
+    def test_two_independent_budgets(self):
+        # A delayed launch followed by a quick reply still misses the planned deadline.
+        ms = 1_000_000
+        stats = lan.statistics([0,10*ms,20*ms,30*ms],[0,12*ms,21*ms,32*ms],
+                               [8*ms,19*ms,0,41*ms],[ms,10*ms,0,32*ms])
+        self.assertEqual((stats["ack"],stats["ack8"],stats["plan_ack8"]),(3,2,1))
+        self.assertEqual((stats["received"],stats["gap_ns"]),(3,22*ms))
+
+    def test_first_lan_observations(self):
+        data = (lan.HERE/"lan-pose.jsonl").read_text("ascii")
+        results = [json.loads(row) for row in data.splitlines()]
+        self.assertEqual(len(results),6)
+        for hz,n in ((34,136),(45,180),(90,360)):
+            both = [r for r in results if r["hz"]==hz]
+            self.assertEqual({r["role"] for r in both},{"mac","win"})
+            for r in both:
+                self.assertEqual((r["attempted"],r["received"],r["ack"]),(n,n,n))
+                self.assertTrue(0<r["p50_ns"]<=r["p95_ns"]<=r["max_ns"])
+                self.assertLessEqual(r["late95_ns"],r["late_max_ns"])
+                self.assertNotIn("plan_ack8",r)
+        self.assertEqual(sum(r["ack8"] for r in results),1317)
+
     def test_no_public_or_wildcard(self):
         for value in ("0.0.0.0","127.0.0.1","8.8.8.8","169.254.1.2","224.0.0.1","::1"):
             with self.subTest(value=value), self.assertRaises(ValueError):

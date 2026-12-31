@@ -1,0 +1,6 @@
+{"role":"win","hz":34,"attempted":136,"received":136,"ack":136,"ack8":132,"p50_ns":4923100,"p95_ns":7577300,"max_ns":9615700,"late95_ns":753644,"late_max_ns":894440,"gap_ns":72722500}
+{"role":"win","hz":45,"attempted":180,"received":180,"ack":180,"ack8":169,"p50_ns":5287500,"p95_ns":8260800,"max_ns":15395900,"late95_ns":813988,"late_max_ns":1192596,"gap_ns":60731200}
+{"role":"win","hz":90,"attempted":360,"received":360,"ack":360,"ack8":357,"p50_ns":5089300,"p95_ns":6857400,"max_ns":9642200,"late95_ns":728423,"late_max_ns":960800,"gap_ns":19071800}
+{"role":"mac","hz":34,"attempted":136,"received":136,"ack":136,"ack8":132,"p50_ns":5208417,"p95_ns":7660000,"max_ns":13799750,"late95_ns":5029376,"late_max_ns":5043407,"gap_ns":73486500}
+{"role":"mac","hz":45,"attempted":180,"received":180,"ack":180,"ack8":169,"p50_ns":5260125,"p95_ns":8988333,"max_ns":12595208,"late95_ns":5032029,"late_max_ns":5066787,"gap_ns":60273334}
+{"role":"mac","hz":90,"attempted":360,"received":360,"ack":360,"ack8":358,"p50_ns":4825292,"p95_ns":6671959,"max_ns":8769041,"late95_ns":2476430,"late_max_ns":7853070,"gap_ns":14466875}
