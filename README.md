@@ -10,7 +10,7 @@ Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://gith
 
 [Windows 与 Mac 跨网实测](analysis/wan-pose.md) 后又做了[九轮直连、中继和动作延迟对照](analysis/wan-playability.md)。前五轮实际发出的 873 份合成姿态都有回执，预约后 50 毫秒内收到的回执为零。两端轮流发起的单候选直连均超时，空闲时也没有切换到直连。
 
-[第一件可交接物品](analysis/portal-pose.md#双人光球)已在同一台 Windows 的两个独立客户端验证。光球可以拿取、带过传送门、交给同伴和归位。下一步在两台设备上重复同一流程，分别检查短暂断流、主动退出与重新连接。
+[第一件可交接物品](analysis/portal-pose.md#双人光球)已在同一台 Windows 的两个独立客户端验证。光球可以拿取、带过传送门、交给同伴和归位。[网页端恢复](analysis/portal-pose.md#带球回到原处)已覆盖浏览器短时离线、刷新和换标签页。下一步在两台设备上重复同一流程，分别检查短暂断流、主动退出与重新连接。
 
 [用 Zenoh 恢复舞台更新](analysis/zenoh-recovery.md) 直接调用官方缓存和补取接口。Windows 本机两条 QUIC 路径上，主路停发或关闭时共 64 份更新都在 50 ms 内收到。还未测受限上行和跨机表现。
 
