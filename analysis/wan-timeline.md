@@ -46,3 +46,9 @@ uv run analysis/wan_probe.py --timeline RUN --slow loop
 ```
 
 去掉 `--slow` 使用快表。`loop-thread` 为回环工作线程对照。默认不记录逐帧时刻。两端各自记录时，配对脚本可接收两个各含一份汇总的 JSONL 文件。只保留测量 JSON，不能混入协商消息。
+
+## 直接连接候选对照
+
+默认只把对端身份和中继作为起始信息。双方都显式启用 `--direct-hint` 时，主机额外从自己当前的 iroh 端点取一个全局可路由的数字套接字地址，放在同一个加密信封里。仅在已确认的双机协作中使用。无候选即停止本轮，不能把局域网地址替换进去。连接仍由 iroh 校验指定的临时对端和协议，保留中继。候选不保证直连成功。参考 [iroh 端点连接接口](https://docs.rs/iroh/latest/iroh/endpoint/struct.Endpoint.html#method.connect)。
+
+每轮只改候选条件，使用各自新的临时身份。可选参数顺序为 `--timeline RUN --direct-hint --slow`，再接原配对流程。记录只包含是否提供了候选，以及提交姿态和读到回执时的选路类型。只有预先约定的协作者提供的密文才可用于本次连接。单机 `bootstrap` 也会使用公共中继引导，须与仅本机的 `loop` 分开看。

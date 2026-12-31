@@ -1,5 +1,6 @@
 """Separate per-packet application wait from directional travel-time bounds."""
 import argparse
+from collections import Counter
 import csv
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from wan_check import pair, require
 
 ROLES = {"loop": ("client", "server"), "loop-thread": ("client", "server"),
+         "bootstrap": ("client", "server"),
          "paired-iroh": ("mac", "win")}
 
 
@@ -37,6 +39,13 @@ def unpack(report):
     tags = [p["hz"] for p in phases for _ in range(p["planned"])]
     sends = index(trace["sends"], 5, len(tags))
     reads = index(trace["reads"], 4, len(tags))
+    paths = {}
+    if "paths" in trace:
+        for i, sent, ack in trace["paths"]:
+            require(type(i) is int and i in sends and i not in paths, "path index")
+            require((ack is None) == (sends[i][3] is None), "path without receipt")
+            paths[i] = (sent, ack)
+        require(len(paths) == len(tags), "incomplete paths")
     require(len(sends) == len(tags), "partial plan")
     previous = None
     for i in range(len(tags)):
@@ -53,6 +62,9 @@ def unpack(report):
     for p in phases:
         group = [i for i, tag in enumerate(tags) if tag == p["hz"]]
         done = [i for i in group if sends[i][3] is not None]
+        if paths:
+            require(dict(Counter(paths[i][0] for i in group)) == p["send_path"] and
+                    dict(Counter(paths[i][1] for i in done)) == p["ack_path"], "path counts")
         require(p["sent"] == len(group) and p["received"] == sum(i in reads for i in group)
                 and p["ack"] == len(done), "phase counters")
         rtt = [sends[i][3]-sends[i][1] for i in done]
@@ -62,7 +74,7 @@ def unpack(report):
         for ms in (8, 50):
             require(sum(sends[i][3]-sends[i][0] <= ms*10**6 for i in done) ==
                     p[f"slot_ack_{ms}ms"], "deadline counts")
-    return tags, sends, reads
+    return tags, sends, reads, paths
 
 
 def interval(min_forward, min_reverse, drift):
@@ -85,6 +97,9 @@ def events(reports, drift_ns=0):
     require(len(reports) == 2, "expected two endpoints")
     scope = reports[0]["scope"]
     require(scope in ROLES and all(r["scope"] == scope for r in reports), "scope mismatch")
+    hint = reports[0].get("initial_hint")
+    require(hint in (None, "one-public-socket") and
+            all(r.get("initial_hint") == hint for r in reports), "connection mode mismatch")
     roles = ROLES[scope]
     sides = {r["role"]: r for r in reports}
     require(set(sides) == set(roles), "wrong endpoint roles")
@@ -100,7 +115,7 @@ def events(reports, drift_ns=0):
     observations = [[], []]
     records = []
     for side, role in enumerate(roles):
-        tags, sends, _ = parsed[side]
+        tags, sends, _, paths = parsed[side]
         reads = parsed[1-side][2]
         for i, tag in enumerate(tags):
             due, start, end, ack = sends[i]
@@ -113,7 +128,9 @@ def events(reports, drift_ns=0):
                 require(reply is not None, "ACK without peer read and reply")
                 back = ack-reply
                 observations[1-side].append(back)
-            records.append(dict(scope=scope, sender=role, hz=tag, seq=i, launch_ns=start-due,
+            send_path, ack_path = paths.get(i, (None, None))
+            records.append(dict(scope=scope, sender=role, hz=tag, seq=i, send_path=send_path,
+                                ack_path=ack_path, launch_ns=start-due,
                                 submit_ns=end-start, received=int(read is not None),
                                 handle_ns=None if reply is None else reply-read,
                                 reply_submit_ns=None if reply is None else returned-reply,

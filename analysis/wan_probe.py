@@ -7,6 +7,7 @@ import asyncio
 import base64
 from collections import Counter
 from contextlib import asynccontextmanager
+import ipaddress
 import json
 import math
 import os
@@ -27,6 +28,7 @@ ALPN = b"oasis/paired-pose/1"
 HEAD = struct.Struct("!cBH")
 RELAY_POLICY = "default"
 TIMELINE = None
+DIRECT_HINT = False
 MAX_AGE = 1800
 ROLES = ("mac", "win")
 
@@ -43,6 +45,33 @@ def public(key):
 def peer(text):
     require(len(text) == 64 and text == text.lower(), "public id")
     return iroh.EndpointId.from_bytes(bytes.fromhex(text))
+
+
+def public_socket(value):
+    """One canonical numeric socket supplied by the endpoint itself, never a URL."""
+    if not isinstance(value, str) or len(value) > 64 or "%" in value:
+        return False
+    host, _, port = value.rpartition(":")
+    if not port.isascii() or not port.isdigit() or not 0 < int(port) <= 65535:
+        return False
+    try:
+        address = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return False
+    if not address.is_global or address.is_reserved or address.is_multicast:
+        return False
+    if address.version == 6 and (address.is_site_local or address.ipv4_mapped):
+        return False
+    formatted = str(address) if address.version == 4 else f"[{address}]"
+    return value == f"{formatted}:{int(port)}"
+
+
+def endpoint_hint(addr):
+    # Never substitute a LAN interface for a missing WAN candidate.
+    for candidate in addr.direct_addresses():
+        if public_socket(candidate):
+            return candidate
+    raise ValueError("no global candidate")
 
 
 def make_key(name):
@@ -202,11 +231,14 @@ async def run_pair(conn, expected, side, scope):
     if slow:
         report.update(mode="slow", freshness=freshness(entries, seen))
     report["relay_policy"] = RELAY_POLICY
+    if DIRECT_HINT:
+        report["initial_hint"] = "one-public-socket"
     if TIMELINE is not None:
         # Only relative offsets. Incoming frames and outgoing ACK receipts
         # at the same index belong to opposite directions.
         report["timeline"] = dict(
             run=TIMELINE, version=1,
+            paths=[[i, sent[i][2], ack[i][1] if i in ack else None] for i in sent],
             sends=[[i, due-base, start-base, submitted[i]-base,
                     ack[i][0]-base if i in ack else None]
                    for i, (start, due, _) in sent.items()],
@@ -292,7 +324,8 @@ async def same_machine(loop, *, threaded=False):
                 addr = iroh.EndpointAddr(host.id(), None, addresses)
             else:
                 require(host.addr().relay_url() is not None, "relay")
-                addr = iroh.EndpointAddr(host.id(), host.addr().relay_url(), [])
+                direct = [endpoint_hint(host.addr())] if DIRECT_HINT else []
+                addr = iroh.EndpointAddr(host.id(), host.addr().relay_url(), direct)
             reports = await asyncio.gather(serve(host, client.id(), scope), join(client, addr, scope))
             for report, role in zip(reports, ("server", "client")):
                 report["role"] = role
@@ -329,7 +362,10 @@ async def paired(args, alpn):
         try:
             relay = ep.addr().relay_url()
             require(relay in relays, "default relay")
-            msg = json.dumps([args[1], public(key), relay], separators=(",", ":")).encode()
+            envelope = [args[1], public(key), relay]
+            if DIRECT_HINT:
+                envelope.append(endpoint_hint(ep.addr()))
+            msg = json.dumps(envelope, separators=(",", ":")).encode()
             sealed = base64.urlsafe_b64encode(SealedBox(target).encrypt(msg)).decode()
             print("OASIS-WAN1", sealed, flush=True)
             conn = await asyncio.wait_for(accept_peer(ep, expected, alpn), 240)
@@ -341,12 +377,16 @@ async def paired(args, alpn):
         # contents but does not establish sender identity on its own.
         key, inbox = take_key(args[1])
         encoded = base64.b64decode(args[2], altchars=b"-_", validate=True)
-        recipient, name, url = json.loads(SealedBox(inbox).decrypt(encoded))
+        envelope = json.loads(SealedBox(inbox).decrypt(encoded))
+        require(isinstance(envelope, list) and len(envelope) == 3+int(DIRECT_HINT),
+                "different connection modes")
+        recipient, name, url, *direct = envelope
+        require(not direct or public_socket(direct[0]), "invalid global candidate")
         require(recipient == public(key) and url in relays, "wrong recipient or relay")
         remote = peer(name)
         ep = await endpoint(key, alpn=alpn)
         try:
-            addr = iroh.EndpointAddr(remote, url, [])
+            addr = iroh.EndpointAddr(remote, url, direct)
             conn = await asyncio.wait_for(ep.connect(addr, alpn), 25)
             require(conn.remote_id().to_bytes() == remote.to_bytes() and conn.alpn() == alpn,
                     "wrong peer or protocol")
@@ -364,6 +404,12 @@ if __name__ == "__main__":
             require(len(TIMELINE) == 16 and all(c in "0123456789abcdef" for c in TIMELINE),
                     "expected a fresh 16-character lowercase hex run label")
             del sys.argv[1:3]
+        if sys.argv[1:2] == ["--direct-hint"]:
+            DIRECT_HINT = True
+            ALPN += b"/hint"
+            sys.argv.pop(1)
+            require(sys.argv[-1:] == ["bootstrap"] or "host" in sys.argv[1:4]
+                    or "join" in sys.argv[1:4], "hint requires a peer")
         if "--aps1" in sys.argv[1:3]:
             RELAY_POLICY = "aps1-1"
             sys.argv.remove("--aps1")
