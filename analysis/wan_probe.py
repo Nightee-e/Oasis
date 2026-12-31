@@ -6,6 +6,7 @@
 import asyncio
 import base64
 from collections import Counter
+from contextlib import asynccontextmanager
 import json
 import math
 import os
@@ -229,7 +230,7 @@ async def endpoint(secret, loop=False, *, alpn=None):
         raise
 
 
-async def serve(ep, expected, scope):
+async def accept_peer(ep, expected, alpn):
     for _ in range(5):
         incoming = await ep.accept_next()
         if incoming is None:
@@ -239,11 +240,16 @@ async def serve(ep, expected, scope):
             conn = await asyncio.wait_for(accepted.connect(), 8)
         except (asyncio.TimeoutError, iroh.IrohError):
             continue
-        if conn.remote_id().to_bytes() != expected.to_bytes() or conn.alpn() != ALPN:
+        if conn.remote_id().to_bytes() != expected.to_bytes() or conn.alpn() != alpn:
             conn.close(1, b"wrong peer")
             continue
-        return await run_pair(conn, expected, 1, scope)
+        return conn
     raise RuntimeError("no matching peer")
+
+
+async def serve(ep, expected, scope):
+    conn = await accept_peer(ep, expected, ALPN)
+    return await run_pair(conn, expected, 1, scope)
 
 
 async def join(ep, addr, scope):
@@ -281,22 +287,30 @@ async def trial(args):
             return [dict(relay_policy=RELAY_POLICY, online=True)]
         finally:
             await ep.close()
+    async with paired(args, ALPN) as wire:
+        return [await run_pair(*wire, scope)]
+
+
+@asynccontextmanager
+async def paired(args, alpn):
+    """Keep the endpoint alive for one application with a pinned peer."""
     relays = sorted(relay_mode().relay_map().urls())
     if len(args) == 3 and args[0] == "host":
         expected = peer(args[1])
         target = PublicKey(bytes.fromhex(args[2]))
         key = iroh.SecretKey.generate()
-        ep = await endpoint(key)
+        ep = await endpoint(key, alpn=alpn)
         try:
             relay = ep.addr().relay_url()
             require(relay in relays, "default relay")
             msg = json.dumps([args[1], public(key), relay], separators=(",", ":")).encode()
             sealed = base64.urlsafe_b64encode(SealedBox(target).encrypt(msg)).decode()
             print("OASIS-WAN1", sealed, flush=True)
-            return [await asyncio.wait_for(serve(ep, expected, scope), 240)]
+            conn = await asyncio.wait_for(accept_peer(ep, expected, alpn), 240)
+            yield conn, expected, 1
         finally:
             await ep.close()
-    if len(args) == 3 and args[0] == "join":
+    elif len(args) == 3 and args[0] == "join":
         # Only use a reply from the agreed collaborator. A sealed box hides
         # contents but does not establish sender identity on its own.
         key, inbox = take_key(args[1])
@@ -304,12 +318,17 @@ async def trial(args):
         recipient, name, url = json.loads(SealedBox(inbox).decrypt(encoded))
         require(recipient == public(key) and url in relays, "wrong recipient or relay")
         remote = peer(name)
-        ep = await endpoint(key)
+        ep = await endpoint(key, alpn=alpn)
         try:
-            return [await join(ep, iroh.EndpointAddr(remote, url, []), scope)]
+            addr = iroh.EndpointAddr(remote, url, [])
+            conn = await asyncio.wait_for(ep.connect(addr, alpn), 25)
+            require(conn.remote_id().to_bytes() == remote.to_bytes() and conn.alpn() == alpn,
+                    "wrong peer or protocol")
+            yield conn, remote, 0
         finally:
             await ep.close()
-    raise ValueError("expected loop, bootstrap, host PEER INBOX, or join FILE SEALED")
+    else:
+        raise ValueError("expected host PEER INBOX or join FILE SEALED")
 
 
 if __name__ == "__main__":

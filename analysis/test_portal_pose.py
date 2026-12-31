@@ -25,6 +25,13 @@ class Wire(unittest.TestCase):
                   "together 39.68 0.95 39.93 -1.00 True\npixels 0 0\ngone\n")
         self.assertEqual(check_report("\ufeff" + report.replace("\n", "\r\n"))["visible_pixels"], 530)
         self.assertTrue(check_report(report.replace("530", "31"))["gone"])
+        walked = report.replace("0.95", "1.03")
+        self.assertTrue(check_report(walked, walked=True)["gone"])
+        with self.assertRaises(ValueError):
+            check_report(walked)
+        for z in ("nan", "0", "1.11"):
+            with self.assertRaises(ValueError):
+                check_report(report.replace("0.95", z), walked=True)
         for old, new in (("530", "30"), ("-1.00", "1.00"), ("0.07", "nan"),
                          ("True", "False"), ("39.68", "0.32"), ("gone", ""),
                          ("pixels 0 0", "pixels 1 0")):
@@ -69,6 +76,16 @@ class Wire(unittest.TestCase):
 
 
 class Local(unittest.IsolatedAsyncioTestCase):
+    async def test_exit_is_explicit(self):
+        async with p.local_pair() as (left, right):
+            with self.assertRaises(TimeoutError):
+                await asyncio.wait_for(p.wait_left(left[0]), .05)
+            async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+                host = group.create_task(p.confirm_exit(right[0]))
+                response = await p.wait_left(left[0])
+                self.assertFalse(host.done())
+                await p.confirm_gone(response)
+
     async def test_pair(self):
         for row in await p.smoke():
             self.assertEqual((row["sent"], row["received"], row["invalid"]), (1, 1, 0))

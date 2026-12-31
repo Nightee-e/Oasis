@@ -14,7 +14,7 @@ import iroh
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from portal_fixture import A, B, Rooms, avatar, validate
-from wan_probe import endpoint, require
+from wan_probe import accept_peer, endpoint, require
 
 ALPN = b"oasis/portal-pose/1"
 PACKET = struct.Struct("!BQ21f")
@@ -58,14 +58,8 @@ async def local_pair():
             require(len(addresses) == 1, "IPv4 loopback")
             target = iroh.EndpointAddr(server.id(), None, addresses)
 
-            async def accept():
-                incoming = await server.accept_next()
-                require(incoming is not None, "closed endpoint")
-                pending = await incoming.accept()
-                return await pending.connect()
-
             async with asyncio.timeout(8), asyncio.TaskGroup() as group:
-                incoming = group.create_task(accept())
+                incoming = group.create_task(accept_peer(server, client.id(), ALPN))
                 outgoing = group.create_task(client.connect(target, ALPN))
             left = (outgoing.result(), server.id(), 0)
             right = (incoming.result(), client.id(), 1)
@@ -76,6 +70,27 @@ async def local_pair():
             await client.close()
     finally:
         await server.close()
+
+
+async def confirm_exit(conn):
+    """Called by the host only after its player has left."""
+    stream = await conn.open_bi()
+    sender = stream.send()
+    await sender.write_all(b"left")
+    await sender.finish()
+    require(await stream.recv().read_to_end(4) == b"gone", "unconfirmed removal")
+
+
+async def wait_left(conn):
+    stream = await conn.accept_bi()
+    require(await stream.recv().read_to_end(4) == b"left", "invalid exit")
+    return stream.send()
+
+
+async def confirm_gone(sender):
+    await sender.write_all(b"gone")
+    await sender.finish()
+    require(await sender.stopped() is None, "removal report not delivered")
 
 
 async def exchange(conn, expected, side, local_updates, deliver, stop):

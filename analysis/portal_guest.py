@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["iroh==2.0.0", "pynacl==1.6.2", "aiohttp==3.14.5"]
 # ///
-"""Loopback desktop probe with an iroh hop between the scripted peer and player."""
+"""Desktop probe with a scripted loopback peer or an explicitly paired host."""
 import argparse
 import asyncio
 import json
@@ -13,8 +13,8 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from portal_fixture import Rooms, probe, scripted_peer
-from portal_pose import local_pair, exchange
-from wan_probe import require
+from portal_pose import ALPN, confirm_gone, local_pair, exchange, wait_left
+from wan_probe import paired, require
 
 
 async def via_iroh(rooms, hold=2., linger=1., tick=1/30):
@@ -44,7 +44,7 @@ async def via_iroh(rooms, hold=2., linger=1., tick=1/30):
     return counts
 
 
-def check_report(text):
+def check_report(text, *, walked=False):
     """The Windows guest probe writes five lines of text, despite the suffix."""
     rows = [line.split() for line in text.lstrip("\ufeff").splitlines() if line.strip()]
     require([len(row) for row in rows] == [3, 6, 6, 3, 1], "incomplete guest report")
@@ -56,6 +56,10 @@ def check_report(text):
         (together, "together", (39.68, .95, 39.93, -1.), "True"),
     ):
         require(row[0] == name and row[-1] == same, "unexpected room")
+        if walked and name == "together":
+            depth = float(row[2])
+            require(0 < depth <= 1.1, "unexpected exit depth")
+            expected = (39.68, depth, 39.93, -1.)
         require(all(math.isclose(float(x), y, rel_tol=0, abs_tol=.011)
                     for x, y in zip(row[1:5], expected)), "unexpected visitor pose")
     require(empty == ["pixels", "0", "0"] and done == ["gone"], "visitor remained")
@@ -73,9 +77,35 @@ async def run(player, output):
     print(json.dumps(dict(scope="loopback-iroh-guest", transfers=transfers, **report)))
 
 
+async def live_guest(wire, player, output):
+    stop = asyncio.Event()
+    reply = counts = None
+
+    async def driver(rooms):
+        nonlocal reply, counts
+        async with asyncio.TaskGroup() as group:
+            pump = group.create_task(exchange(*wire, rooms.local_updates, rooms.deliver, stop))
+            reply = await wait_left(wire[0])
+            stop.set()
+        counts = pump.result()
+
+    await probe(player, output, peer_driver=driver, scope="paired-guest")
+    report = check_report((Path(output) / "guest.json").read_text(encoding="utf-8-sig"), walked=True)
+    require(counts["sent"] and counts["received"] and not counts["invalid"],
+            "invalid guest exchange")
+    await confirm_gone(reply)
+    return dict(scope="paired-guest-result", transfers=counts, **report)
+
+
+async def join(args):
+    async with asyncio.timeout(120), paired(["join", *args.join], ALPN) as wire:
+        print(json.dumps(await live_guest(wire, args.player, args.output)))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("player", help="local test executable")
     parser.add_argument("output", help="new local directory for report and log")
+    parser.add_argument("--join", nargs=2, metavar=("KEY_FILE", "SEALED"))
     args = parser.parse_args()
-    asyncio.run(run(args.player, args.output))
+    asyncio.run(join(args) if args.join else run(args.player, args.output))

@@ -193,7 +193,8 @@ async def scripted_peer(rooms, hold=2., linger=1., tick=1/30):
         await asyncio.sleep(tick)
 
 
-async def probe(player, output, deadline=60, *, peer_driver=scripted_peer):
+async def probe(player, output, deadline=60, *, peer_driver=scripted_peer,
+                scope="loopback-scripted-peer"):
     """Launch the local desktop test build. The player owns its report format."""
     player = Path(player).resolve(strict=True)
     output = Path(output).resolve()
@@ -224,7 +225,7 @@ async def probe(player, output, deadline=60, *, peer_driver=scripted_peer):
             driver.cancel()
             with suppress(asyncio.CancelledError):
                 await driver
-            print(json.dumps(dict(scope="loopback-scripted-peer", posted=rooms.posted,
+            print(json.dumps(dict(scope=scope, posted=rooms.posted,
                                   emitted=rooms.emitted, rejected=rooms.rejected,
                                   peer_stopped=completed, report_created=report.is_file())))
     if code or not completed or not report.is_file() or rooms.rejected:
