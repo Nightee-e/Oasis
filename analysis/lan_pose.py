@@ -1,0 +1,153 @@
+"""Two agreed LAN endpoints only. One run, three four-second synthetic traces."""
+import csv
+import hmac
+import ipaddress
+import json
+import socket
+import struct
+import sys
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+NS = 10**9
+CLOCK = time.perf_counter_ns
+
+
+def endpoint(ip,port):
+    addr = ipaddress.IPv4Address(ip)
+    private = ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")
+    if not any(addr in ipaddress.ip_network(net) for net in private) or not 49152<=port<=65535:
+        raise ValueError("private address and ephemeral port required")
+    return str(addr),port
+
+
+def samples(role):
+    path = HERE.parent/"exchange"/("pose-windows.hex" if role=="win" else "pose-mac.hex")
+    frames = [bytes.fromhex(line) for line in path.read_text("ascii").splitlines()]
+    assert len(frames)==3 and all(len(p)==412 for p in frames)
+    return frames
+
+
+def schedule():
+    with (HERE/"lan-slots.csv").open(encoding="ascii") as f:
+        rows = list(csv.DictReader(f))
+    full = [int(r["start_ns"]) for r in rows]
+    base = [int(r["start_ns"]) for r in rows if r["layer"]=="base"]
+    assert len(base)==34 and len(full)==45 and 0<=min(full)<max(full)<NS
+    return [(4*k+j)*NS+t for k,seq in enumerate((base,full,[i*NS//90 for i in range(90)]))
+            for j in range(4) for t in seq]
+
+
+def encode(key,role,kind,i=0,payload=b""):
+    body = struct.pack("!ccH",role,kind,i)+payload
+    return body+hmac.digest(key,body,"sha256")
+
+
+def read(key,peer,packet):
+    if len(packet) not in (36,448):
+        return
+    body = packet[:-32]
+    if not hmac.compare_digest(hmac.digest(key,body,"sha256"),packet[-32:]):
+        return
+    who,kind,i = struct.unpack("!ccH",body[:4])
+    if who==peer:
+        return kind,i,body[4:]
+
+
+def run(sock,role,key):
+    me,peer = (b"W",b"M") if role=="win" else (b"M",b"W")
+    src = samples(role)
+    expected = samples("mac" if role=="win" else "win")
+    times = schedule()
+    count = len(times)
+    called,received,acks = ([0]*count for _ in range(3))
+    ready,done = threading.Event(),threading.Event()
+    sock.settimeout(0.04)
+    errors = []
+
+    def send(kind,i=0,payload=b""):
+        try:
+            sock.send(encode(key,me,kind,i,payload))
+        except (ConnectionRefusedError,ConnectionResetError):
+            pass
+
+    def receive():
+        try:
+            while not done.is_set():
+                try:
+                    packet = sock.recv(512)
+                except (TimeoutError,socket.timeout,ConnectionRefusedError,ConnectionResetError):
+                    continue
+                msg = read(key,peer,packet)
+                if msg is None:
+                    continue
+                kind,i,payload = msg
+                if kind==b"H" and not payload:
+                    send(b"R")
+                elif kind==b"R" and not payload:
+                    ready.set()
+                elif kind==b"D" and i<count and not received[i] and payload==expected[i%3]:
+                    received[i] = CLOCK()
+                    send(b"A",i)
+                elif kind==b"A" and i<count and called[i] and not acks[i] and not payload:
+                    acks[i] = CLOCK()
+        except OSError as exc:
+            errors.append(type(exc).__name__)
+            ready.set()
+
+    worker = threading.Thread(target=receive)
+    worker.start()
+    try:
+        deadline = CLOCK()+150*NS
+        while not ready.is_set() and CLOCK()<deadline:
+            send(b"H")
+            ready.wait(.25)
+        if errors or not ready.is_set():
+            raise TimeoutError("no handshake")
+        start = CLOCK()+NS//2
+        for i,t in enumerate(times):
+            time.sleep(max(0,start+t-CLOCK())/NS)
+            called[i] = CLOCK()
+            send(b"D",i,src[i%3])
+        time.sleep(1)
+    finally:
+        done.set()
+        worker.join()
+    if errors:
+        raise OSError("receive failed")
+    for lo,hi,hz in ((0,136,34),(136,316,45),(316,count,90)):
+        rtt = sorted(acks[i]-called[i] for i in range(lo,hi) if acks[i])
+        seen = sorted(t for t in received[lo:hi] if t)
+        delays = sorted(called[i]-start-times[i] for i in range(lo,hi))
+        def pct(values,p):
+            return values[(len(values)*p-1)//100] if values else None
+        print(json.dumps(dict(role=role,hz=hz,attempted=hi-lo,received=len(seen),
+              ack=len(rtt),ack8=sum(t<=8000000 for t in rtt),p50_ns=pct(rtt,50),
+              p95_ns=pct(rtt,95),max_ns=pct(rtt,100),late95_ns=pct(delays,95),
+              late_max_ns=delays[-1],gap_ns=max((b-a for a,b in zip(seen,seen[1:])),default=None))))
+
+
+def main():
+    role, = sys.argv[1:]
+    if role not in ("win","mac"):
+        raise ValueError("role")
+    cfg = json.load(sys.stdin)
+    local = endpoint(cfg["ip"],cfg["port"])
+    remote = endpoint(cfg["peer"],cfg["remote"])
+    key = bytes.fromhex(cfg["trial"])
+    if local[0]==remote[0] or len(key)!=32 or cfg["id"]!="oasis-lan-T31a":
+        raise ValueError("endpoint or session")
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.IPPROTO_IP,socket.IP_TTL,1)
+        sock.bind(local)
+        sock.connect(remote)
+        run(sock,role,key)
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as exc:
+        sys.exit("trial stopped: "+type(exc).__name__)
