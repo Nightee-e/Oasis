@@ -39,33 +39,49 @@ def unpack(report):
     tags = [p["hz"] for p in phases for _ in range(p["planned"])]
     sends = index(trace["sends"], 5, len(tags))
     reads = index(trace["reads"], 4, len(tags))
+    skips = index(report.get("skipped", []), 3, len(tags))
+    require(not (skips.keys() & sends.keys()) and len(skips)+len(sends)==len(tags),
+            "unaccounted slot")
     paths = {}
     if "paths" in trace:
         for i, sent, ack in trace["paths"]:
             require(type(i) is int and i in sends and i not in paths, "path index")
             require((ack is None) == (sends[i][3] is None), "path without receipt")
             paths[i] = (sent, ack)
-        require(len(paths) == len(tags), "incomplete paths")
-    require(len(sends) == len(tags), "partial plan")
-    previous = None
+        require(len(paths) == len(sends), "incomplete paths")
+    previous = previous_end = None
     for i in range(len(tags)):
+        if i in skips:
+            due, start = skips[i]
+            require(tags[i] == "cap3" and start is not None and start >= previous_end and
+                    sum(j < i and (s[3] is None or s[3] >= start)
+                        for j, s in sends.items()) >= 3, "unjustified skip")
+            previous, previous_end = due, start
+            continue
         due, start, end, ack = sends[i]
         require(None not in (due, start, end) and start <= end and
                 (ack is None or end <= ack), "send chronology")
         require((i == 0 and due == 0) or (i > 0 and due > previous and
-                start >= sends[i-1][2]), "send order")
-        previous = due
+                start >= previous_end), "send order")
+        if tags[i] == "cap3":
+            require(sum(j < i and (s[3] is None or s[3] > start)
+                        for j, s in sends.items()) < 3, "credit exceeded")
+        previous, previous_end = due, end
+    if report.get("mode") == "pressure":
+        for j, row in {**sends, **skips}.items():
+            require(row[0] == j//60*9_000_000_000+j%60*100_000_000, "pressure schedule")
     for read, reply, returned in reads.values():
         require(read is not None and ((reply is None and returned is None) or
                 (reply is not None and returned is not None and read <= reply <= returned)),
                 "reply chronology")
     for p in phases:
-        group = [i for i, tag in enumerate(tags) if tag == p["hz"]]
+        all_slots = [i for i, tag in enumerate(tags) if tag == p["hz"]]
+        group = [i for i in all_slots if i in sends]
         done = [i for i in group if sends[i][3] is not None]
         if paths:
             require(dict(Counter(paths[i][0] for i in group)) == p["send_path"] and
                     dict(Counter(paths[i][1] for i in done)) == p["ack_path"], "path counts")
-        require(p["sent"] == len(group) and p["received"] == sum(i in reads for i in group)
+        require(p["sent"] == len(group) and p["received"] == sum(i in reads for i in all_slots)
                 and p["ack"] == len(done), "phase counters")
         rtt = [sends[i][3]-sends[i][1] for i in done]
         require([quantile(rtt, k) for k in (50, 95, 100)] == p["rtt_us"] and
@@ -110,14 +126,18 @@ def events(reports, drift_ns=0):
     pair([dict(sides[k], role=alias, scope="paired-iroh")
           for k, alias in zip(roles, ("mac", "win"))])
     parsed = [unpack(sides[k]) for k in roles]
-    require(all(parsed[0][1][i][0] == parsed[1][1][i][0] for i in parsed[0][1]),
+    require(all(parsed[0][1][i][0] == parsed[1][1][i][0]
+                for i in parsed[0][1].keys() & parsed[1][1].keys()),
             "different schedules")
     observations = [[], []]
     records = []
     for side, role in enumerate(roles):
         tags, sends, _, paths = parsed[side]
         reads = parsed[1-side][2]
+        require(reads.keys() <= sends.keys(), "peer read an unsent slot")
         for i, tag in enumerate(tags):
+            if i not in sends:
+                continue
             due, start, end, ack = sends[i]
             read, reply, returned = reads.get(i, (None, None, None))
             forward = back = None

@@ -116,6 +116,17 @@ def selected(conn):
     return kinds[0] if len(kinds) == 1 else "unknown"
 
 
+def pressure_plan():
+    # Three 6 s, 10 Hz blocks on one connection. Allow 3 s between blocks.
+    return [(label, block*9*NS+i*NS//10)
+            for block, label in enumerate(("full1", "cap3", "full2")) for i in range(60)]
+
+
+def skip_stale(label, sent, ack):
+    # Count every still-unconfirmed pose, including preceding blocks.
+    return label == "cap3" and len(sent)-len(ack) >= 3
+
+
 def quantile(values, pct):
     if not values:
         return None
@@ -165,7 +176,9 @@ async def run_pair(conn, expected, side, scope):
     here = samples(ROLES[side])
     there = samples(ROLES[1-side])
     slow = ALPN.endswith(b"/slow")
-    entries = plan(slow)
+    pressure = ALPN.endswith(b"/pressure")
+    entries = pressure_plan() if pressure else plan(slow)
+    skipped = []
     sent, ack, seen = {}, {}, {}
     submitted, replied = {}, {}
     invalid = duplicate = 0
@@ -204,19 +217,22 @@ async def run_pair(conn, expected, side, scope):
     reader = asyncio.create_task(read())
     base = CLOCK()+25_000_000
     try:
-        for i, (_, offset) in enumerate(entries):
+        for i, (label, offset) in enumerate(entries):
             due = base+offset
             if scope == "loop-thread":
                 await asyncio.to_thread(time.sleep, max(0, due-CLOCK())/NS)
             else:
                 await asyncio.sleep(max(0, due-CLOCK())/NS)
+            if pressure and skip_stale(label, sent, ack):
+                skipped.append([i, offset, CLOCK()-base])
+                continue
             frame = HEAD.pack(b"D", side, i)+here[i % len(here)]
             route = selected(conn)
             sent[i] = (CLOCK(), due, route)
             conn.send_datagram(frame)
             if TIMELINE is not None:
                 submitted[i] = CLOCK()
-        await asyncio.sleep((12 if slow else 4)+side)
+        await asyncio.sleep((12 if slow or pressure else 4)+side)
     finally:
         reader.cancel()
         try:
@@ -225,11 +241,13 @@ async def run_pair(conn, expected, side, scope):
             pass
         except iroh.IrohError:
             # The other side may finish draining first. Retain missing ACKs.
-            if len(sent) != len(entries):
+            if len(sent)+len(skipped) != len(entries):
                 raise
     report = dict(scope=scope, role=ROLES[side], **summary(entries, sent, seen, ack, duplicate, invalid))
     if slow:
         report.update(mode="slow", freshness=freshness(entries, seen))
+    if pressure:
+        report.update(mode="pressure", skipped=skipped)
     report["relay_policy"] = RELAY_POLICY
     if DIRECT_HINT:
         report["initial_hint"] = "one-public-socket"
@@ -414,7 +432,11 @@ if __name__ == "__main__":
             RELAY_POLICY = "aps1-1"
             sys.argv.remove("--aps1")
             ALPN += b"/aps1"
-        if sys.argv[1:2] == ["--slow"]:
+        if sys.argv[1:2] == ["--pressure"]:
+            require(TIMELINE is not None, "pressure comparison requires a timeline")
+            ALPN += b"/pressure"
+            sys.argv.pop(1)
+        elif sys.argv[1:2] == ["--slow"]:
             ALPN += b"/slow"
             sys.argv.pop(1)
         if len(sys.argv) == 3 and sys.argv[1] == "prepare":

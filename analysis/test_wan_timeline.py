@@ -9,6 +9,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from wan_check import PHASES
 from wan_timeline import events, interval, load, quantile, summarize
+from wan_segments import segments
 
 
 def make_pair(seed, missing=False):
@@ -81,6 +82,36 @@ class Timeline(unittest.TestCase):
         self.assertEqual(interval(10, -15, 5), (10, 15))
         with self.assertRaises(ValueError):
             interval(10, -15, 4)
+
+    def test_physical_direction_and_missing(self):
+        reports, exact = make_pair(11, True)
+        # Both a pose from A and an ACK from A are A -> B traffic.
+        for row in segments(reports, drift_ns=5000):
+            a = row["sender"]
+            if row["kind"] == "pose":
+                sample = [exact[a, i][0] for i in range(1, 177)]
+                self.assertEqual(row["submitted"], 177)
+            else:
+                b = "win" if a == "mac" else "mac"
+                sample = [exact[b, i][1] for i in range(2, 177)]
+                self.assertEqual(row["submitted"], 176)
+            self.assertEqual(row["observed"], len(sample))
+            for pct in (50, 95, 100):
+                true = sorted(sample)[(len(sample)*pct+99)//100 - 1]
+                self.assertLessEqual(row[f"p{pct}_lo_ns"], true)
+                self.assertGreaterEqual(row[f"p{pct}_hi_ns"], true)
+
+    def test_detect_mixed_hints_or_paths(self):
+        reports, _ = make_pair(12)
+        reports[0]["initial_hint"] = "one-public-socket"
+        with self.assertRaises(ValueError):
+            list(events(reports))
+        reports[1]["initial_hint"] = "one-public-socket"
+        reports[0]["timeline"]["paths"] = [[i, "relay", "relay"] for i in range(177)]
+        self.assertEqual(len(list(events(reports))), 354)
+        reports[0]["timeline"]["paths"][3][1] = "ip"
+        with self.assertRaises(ValueError):
+            list(events(reports))
 
     def test_reject(self):
         for change in ("run", "repeat", "scope", "chronology", "bad_time"):

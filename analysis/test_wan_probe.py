@@ -18,6 +18,16 @@ except ModuleNotFoundError as error:
 
 
 class Trial(unittest.TestCase):
+    def test_in_flight(self):
+        entries = probe.pressure_plan()
+        self.assertEqual(len(entries), 180)
+        self.assertEqual([entries[i] for i in (0, 60, 120)],
+                         [("full1", 0), ("cap3", 9*probe.NS), ("full2", 18*probe.NS)])
+        self.assertFalse(probe.skip_stale("full1", range(10), []))
+        self.assertTrue(probe.skip_stale("cap3", range(10), range(7)))
+        self.assertFalse(probe.skip_stale("cap3", range(10), range(8)))
+        self.assertFalse(probe.skip_stale("full2", range(10), []))
+
     def test_hint_filter(self):
         from types import SimpleNamespace
         # Parse strings only. No socket is created or contacted.
