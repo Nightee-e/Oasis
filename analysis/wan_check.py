@@ -1,0 +1,52 @@
+"""Pair aggregate receipts from the iroh trial. No dependency on network libraries."""
+import csv
+import json
+from pathlib import Path
+import sys
+
+PHASES = [("warm", 8), ("34", 34), ("45", 45), ("90", 90)]
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def pair(rows):
+    sides = {r["role"]: r for r in rows}
+    require(len(rows) == 2 and set(sides) == {"mac", "win"}, "require both distinct peers")
+    out = []
+    for role, other in (("mac", "win"), ("win", "mac")):
+        r = sides[role]
+        require(r["scope"] == "paired-iroh" and r["invalid"] == 0, "unpaired or invalid trial")
+        require(len(r["phases"]) == len(PHASES), "phases")
+        for i, (hz, planned) in enumerate(PHASES):
+            p = r["phases"][i]
+            received = sides[other]["phases"][i]["received"]
+            require((p["hz"], p["planned"]) == (hz, planned), "wrong sequence")
+            require(0 <= p["slot_ack_8ms"] <= p["slot_ack_50ms"] <= p["ack"] <=
+                    received <= p["sent"] <= planned, "inconsistent accounting")
+            for key, count in (("send_path", p["sent"]), ("ack_path", p["ack"])):
+                require(set(p[key]) <= {"ip", "relay", "unknown"} and
+                        all(type(n) is int and n >= 0 for n in p[key].values()) and
+                        sum(p[key].values()) == count, "invalid path counts")
+            median, p95, maximum = p["rtt_us"]
+            if p["ack"]:
+                require(0 <= median <= p95 <= maximum, "bad quantiles")
+            else:
+                require(p["rtt_us"] == [None]*3, "unexpected RTT")
+            out.append(dict(sender=role, hz=hz, sent=p["sent"], received=received,
+                            ack=p["ack"], ack8=p["slot_ack_8ms"], ack50=p["slot_ack_50ms"],
+                            ip=p["send_path"].get("ip", 0), relay=p["send_path"].get("relay", 0),
+                            unknown=p["send_path"].get("unknown", 0),
+                            rtt_p50_us=median, rtt_p95_us=p95, rtt_max_us=maximum,
+                            launch_p95_us=p["launch_p95_us"]))
+    return out
+
+
+if __name__ == "__main__":
+    records = [json.loads(line) for line in Path(sys.argv[1]).read_text(encoding="utf-8-sig").splitlines()]
+    data = pair(records)
+    writer = csv.DictWriter(sys.stdout, fieldnames=list(data[0]), lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(data)
