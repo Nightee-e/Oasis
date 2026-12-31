@@ -26,7 +26,7 @@ def verify_guard(r):
     check(n<=r["required"] and gate<=miss<=ready<=n and seven<=ready
           and miss<=r["missed_gate"],"direct effects")
     check(n<=total<=n*worst and worst<=min(total,111112),"delay")
-    if r["mode"]:
+    if r["mode"] or "covered" in r:
         check(n==0 and admit+risk<=r["optional"],"reserved interval")
     else:
         check(risk<=admit and (risk or not n),"unrestricted")

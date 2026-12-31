@@ -1,0 +1,40 @@
+import unittest
+from pathlib import Path
+
+import coverage_pairs as c
+
+
+class Coverage(unittest.TestCase):
+    def setUp(self):
+        self.rows = c.read(Path(__file__).with_name("coverage-windows.csv"))
+
+    def test_both_modes_guarded_and_balanced(self):
+        pairs = c.audit(self.rows)
+        self.assertEqual(len(pairs),12)
+        for p in pairs.values():
+            self.assertEqual(p[0]["required"],p[1]["required"])
+            self.assertEqual(p[0]["usable"],p[1]["usable"])
+        for rows in (self.rows[:-1],self.rows[::-1]):
+            with self.assertRaises(ValueError):
+                c.audit(rows)
+
+    def test_bad_coverage_or_timing(self):
+        for bad in (dict(steady=332),dict(possible=1325),dict(usable=2401),
+                    dict(input_cover=1325),dict(covered=0,s0=1),dict(alt_steady=342),
+                    dict(over192=450000),dict(max_wait_ns=111113),dict(w_group=1250),
+                    dict(w_first=271),dict(w_timely=91),dict(extra246=1),
+                    dict(pushed=1,sum_ns=1,max_ns=1)):
+            with self.subTest(bad=bad),self.assertRaises(ValueError):
+                c.audit([dict(self.rows[0],**bad),*self.rows[1:]])
+
+    def test_renaming_slots_does_not_create_new_receipts(self):
+        r=self.rows[1]
+        for bad in (dict(alternate=r["extra8"]+1),dict(gain_slot=r["gain_slot"]+1),
+                    dict(drop_cover=r["drop_cover"]+1),dict(gain_cover=r["gain_cover"]+5001,
+                                                            drop_cover=r["drop_cover"]+5001)):
+            with self.subTest(bad=bad),self.assertRaises(ValueError):
+                c.audit([self.rows[0],dict(r,**bad),*self.rows[2:]])
+
+
+if __name__=="__main__":
+    unittest.main()
