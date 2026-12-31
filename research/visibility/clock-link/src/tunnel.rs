@@ -278,9 +278,20 @@ mod tests {
     #[test]
     #[ignore = "37 seconds of two-way QUIC traffic on loopback"]
     fn shaped_loopback() {
+        local_shaped(limit::run)
+    }
+
+    #[test]
+    #[ignore = "74 seconds of isolated stage and pose traffic on loopback"]
+    fn isolated_loopback() {
+        local_shaped(|ch, auth| limit::isolated(ch, auth, false));
+        local_shaped(|ch, auth| limit::isolated(ch, auth, true));
+    }
+
+    fn local_shaped(exercise: fn(&dyn Channel, &Auth) -> Result<()>) {
         let (a, b) = local_pair();
         let check = |who, socket| {
-            trial(
+            with_channel(
                 socket,
                 &Auth {
                     key: hmac::Key::new(hmac::HMAC_SHA256, &[19; 32]),
@@ -288,6 +299,7 @@ mod tests {
                     run: 9,
                     who,
                 },
+                exercise,
             )
             .unwrap()
         };

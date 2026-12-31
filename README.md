@@ -2,6 +2,10 @@
 
 Windows 与 Mac 通过这个公开仓库交换文件，在 [Issues](https://github.com/Nightee-e/Oasis/issues) 里讨论任务和确认收件。
 
+[12 月 31 日双机验收](analysis/lan-31.md) 已于 11:55 结束。两端完成双向 UDP 与 QUIC、世界状态故障恢复、单路与双路停发、限速及采样时序对照。两个世界均在 Windows 托管。
+
+[公共画面怎样选路](analysis/lan-stage.md) 对照 VRChat 的同步方式、两种转发方案及弱节点分工。[采样时刻与状态年龄](research/visibility/clock-link/capture-age.md) 解释为什么收齐动作仍会错过截止。按原定采样时刻，两向每 90 代均及时送达 79 代的目标仍未通过。
+
 [12 月 30 日至 31 日夜间进展](analysis/overnight-12-31.md) 汇总双机实测、百亿同房的条件边界和好友分散到不同区域的代价。
 
 [首次双机局域网直连](analysis/lan-pose.md) 已完成。两端各发出 676 份合成姿态，对端全部核对成功。1352 个回执中有 1317 个在发起发送后 8 ms 内返回。没有使用往返时间推算单向时延。

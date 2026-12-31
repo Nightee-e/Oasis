@@ -102,7 +102,18 @@ fn valid(j: &Job, p: &[u8]) -> bool {
 }
 
 pub(super) fn run(ch: &dyn Channel, auth: &Auth) -> Result<()> {
-    let jobs = schedule(auth.run);
+    run_jobs(ch, auth, &schedule(auth.run))
+}
+
+#[cfg(test)]
+pub(super) fn isolated(ch: &dyn Channel, auth: &Auth, pose: bool) -> Result<()> {
+    let mut jobs = schedule(auth.run);
+    jobs.retain(|job| job.pose.is_some() == pose);
+    assert_eq!(jobs.len(), if pose { 560 } else { 975 });
+    run_jobs(ch, auth, &jobs)
+}
+
+fn run_jobs(ch: &dyn Channel, auth: &Auth, jobs: &[Job]) -> Result<()> {
     let base = Instant::now();
     let ready = AtomicBool::new(false);
     let done = AtomicBool::new(false);
