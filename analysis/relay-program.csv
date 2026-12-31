@@ -1,0 +1,4 @@
+target,min_Bps,tickets,shared_nodes,shared_bytes,action_bytes_no_sharing
+2,38978,5280,251,2090,31680
+1,41199,5417,288,2386,32502
+0,49953,5664,307,2538,33984
