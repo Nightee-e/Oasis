@@ -18,6 +18,22 @@ except ModuleNotFoundError as error:
 
 
 class Trial(unittest.TestCase):
+    def test_selected_metrics(self):
+        from types import SimpleNamespace
+        paths, ids = [], {}
+        conn = SimpleNamespace(paths=lambda: paths)
+        self.assertEqual(probe.selected(conn, ids), ("unknown", None))
+        stats = SimpleNamespace(lost_packets=3, congestion_events=2, cwnd=12000)
+        path = SimpleNamespace(is_selected=True, is_relay=True, is_ip=False, rtt_ms=43,
+                               id="private-path", remote_addr="private-address", stats=stats)
+        paths.append(path)
+        self.assertEqual(probe.selected(conn, ids), ("relay", [0, 43, 3, 2, 12000]))
+        self.assertEqual(probe.selected(conn, ids), ("relay", [0, 43, 3, 2, 12000]))
+        path.id, path.is_ip, path.is_relay = "other", True, False
+        self.assertEqual(probe.selected(conn, ids), ("ip", [1, 43, 3, 2, 12000]))
+        paths.append(path)
+        self.assertEqual(probe.selected(conn, ids), ("unknown", None))
+
     def test_in_flight(self):
         entries = probe.pressure_plan()
         self.assertEqual(len(entries), 180)

@@ -110,10 +110,15 @@ def plan(slow=False):
     return entries
 
 
-def selected(conn):
-    kinds = ["relay" if p.is_relay else "ip" if p.is_ip else "unknown"
-             for p in conn.paths() if p.is_selected]
-    return kinds[0] if len(kinds) == 1 else "unknown"
+def selected(conn, ids):
+    paths = [p for p in conn.paths() if p.is_selected]
+    if len(paths) != 1:
+        return "unknown", None
+    p = paths[0]
+    kind = "relay" if p.is_relay else "ip" if p.is_ip else "unknown"
+    # Never serialize a PathSnapshot. Its address and id stay local.
+    return kind, [ids.setdefault(p.id, len(ids)), p.rtt_ms, p.stats.lost_packets,
+                  p.stats.congestion_events, p.stats.cwnd]
 
 
 def pressure_plan():
@@ -181,6 +186,7 @@ async def run_pair(conn, expected, side, scope):
     skipped = []
     sent, ack, seen = {}, {}, {}
     submitted, replied = {}, {}
+    path_ids, at_send, at_ack = {}, {}, {}
     invalid = duplicate = 0
 
     async def read():
@@ -210,7 +216,8 @@ async def run_pair(conn, expected, side, scope):
                 if i in ack:
                     duplicate += 1
                 else:
-                    ack[i] = (now, selected(conn))
+                    route, at_ack[i] = selected(conn, path_ids)
+                    ack[i] = (now, route)
             else:
                 invalid += 1
 
@@ -227,7 +234,7 @@ async def run_pair(conn, expected, side, scope):
                 skipped.append([i, offset, CLOCK()-base])
                 continue
             frame = HEAD.pack(b"D", side, i)+here[i % len(here)]
-            route = selected(conn)
+            route, at_send[i] = selected(conn, path_ids)
             sent[i] = (CLOCK(), due, route)
             conn.send_datagram(frame)
             if TIMELINE is not None:
@@ -257,6 +264,7 @@ async def run_pair(conn, expected, side, scope):
         report["timeline"] = dict(
             run=TIMELINE, version=1,
             paths=[[i, sent[i][2], ack[i][1] if i in ack else None] for i in sent],
+            metrics=[[i, at_send[i], at_ack.get(i)] for i in sent],
             sends=[[i, due-base, start-base, submitted[i]-base,
                     ack[i][0]-base if i in ack else None]
                    for i, (start, due, _) in sent.items()],
