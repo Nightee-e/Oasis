@@ -1,0 +1,5 @@
+gate,metric,old,new,delta,label_before,label_after,positions_before,positions_after,unique_old,unique_new,wins,ties,losses
+original,covered,4063,4011,-52,0,0,-8,-8,139,95,2,0,4
+original,steady,973,969,-4,0,0,4,4,31,23,2,0,4
+early,covered,4301,4439,138,48,48,20,20,71,141,6,0,0
+early,steady,1038,1077,39,12,12,11,11,17,33,5,0,1

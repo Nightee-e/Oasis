@@ -1,0 +1,5 @@
+gate,permission,common_changes,gcd,negative,zero,positive,naive_conflicts,new_regions,improved,gain,depth
+early,full,44,1,0,0,500000,0,500000,500000,6000000,-1
+early,mixed,14,2,0,7,499993,0,500000,499993,2333331,-1
+original,full,34,1,0,0,500000,0,500000,500000,5000000,-1
+original,mixed,7,2,166461,129,333410,499389,0,0,0,23
