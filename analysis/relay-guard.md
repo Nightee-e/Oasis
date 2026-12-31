@@ -1,5 +1,7 @@
 # 弱源保留好友预约后，最坏会漏几代
 
+若重复交接，请用[连续运行的门槛](relay-cycles.md)。起始满桶只能用一次，38 KiB/s 在第三轮已无法保证发完。
+
 [八端实测](source-handoff.md) · [预约算法](reserved_gate.py) · [交接策略](relay_guard.py) · [求最低速率](relay_frontier.py) · [最优值](relay-frontier.csv) · [各档比较](relay-guard.csv) · [核验](test_relay_guard.py)
 
 **在下述有限时域模型中，S 的上行 40 KiB/s 最多可以保证任一故障下漏两代。41 KiB/s 可降到一代，49 KiB/s 可逐代保全。** 这是在固定四秒任务、故障信息延迟 100 ms、两跳最迟 10 ms 等条件下的最优解。没有把它当作真实设备分档。
