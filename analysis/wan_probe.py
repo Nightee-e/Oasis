@@ -20,7 +20,7 @@ from nacl.public import PrivateKey, PublicKey, SealedBox
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lan_pose import samples, schedule
 
-CLOCK = time.monotonic_ns
+CLOCK = time.perf_counter_ns
 NS = 10**9
 ALPN = b"oasis/paired-pose/1"
 HEAD = struct.Struct("!cBH")
