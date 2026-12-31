@@ -99,10 +99,15 @@ def choose(ticks,base):
             if loss==n:
                 price += radix**91
             flow.edge(key[g],1,1,price)
+    targets = {x.slot:key[x.group] for tick in ticks for x in tick}
+    return route(flow,ticks,targets,2+len(count))
+
+
+def route(flow,ticks,targets,offset):
     need = 0
     arc = {}
     for j,tick in enumerate(ticks):
-        t = 2+len(count)+3*j
+        t = offset+3*j
         b = sum(x.blocked for x in tick)
         need += b
         tight = sum(x.tight for x in tick)
@@ -112,7 +117,7 @@ def choose(ticks,base):
         flow.edge(t,t+1,b-max(0,tight-first_ok))
         flow.edge(t,t+2,first_bad)
         for x in tick:
-            arc[x.slot] = flow.edge(t+1+x.tight,key[x.group],1,int(not x.blocked))
+            arc[x.slot] = flow.edge(t+1+x.tight,targets[x.slot],1,int(not x.blocked))
     flow.solve(need)
     return {h for h,i in arc.items() if flow.edges[i^1][2]}
 
@@ -220,7 +225,7 @@ FIELDS = ("gate candidate_groups covered_before covered_after extra_kept changes
           "switched min_margin_ns before244 before246 after244 after246 cut_capacity cut_groups").split()
 
 
-def arrange(result,src,dst,gate):
+def prepare(result,src,dst,gate):
     name = gate+"-rotated"
     data = m["inputs"](result,gate)
     counts,lag,starts = data[4:7]
@@ -229,13 +234,17 @@ def arrange(result,src,dst,gate):
         if not (dst/f).exists():
             copyfile(src/f,dst/f)
     raw = (src/(name+".bin")).read_bytes()
-    prices = (src/(name+"-prices.bin")).read_bytes()
     plan = m["ids"](raw,starts,counts,lag)
     rows = [r for r,_ in q["load"](src,gate)]
-    base = Counter(plan[r.position]%K for r in rows if not r.optional)
     ticks,margin = classify(rows,starts,plan)
-    losses = choose(ticks,base)
-    subset,room = coverage_cut(ticks,losses)
+    return data,plan,rows,ticks,margin
+
+
+def materialize(data,src,dst,gate,plan,rows,ticks,losses):
+    name = gate+"-rotated"
+    counts,lag,starts = data[4:7]
+    raw = (src/(name+".bin")).read_bytes()
+    prices = (src/(name+"-prices.bin")).read_bytes()
     perm = order(ticks,losses)
     out = list(plan)
     for dest,source in perm.items():
@@ -259,6 +268,15 @@ def arrange(result,src,dst,gate):
                 w.writerow([r.position,out[r.position]%K,r.lo,r.hi,caps[r.position][-1]])
     denied = {r.slot for t in ticks for r in t if r.blocked}
     check({perm[i] for i in denied}==losses,"loss accounting")
+    return out,perm,denied,cert
+
+
+def arrange(result,src,dst,gate):
+    data,plan,rows,ticks,margin = prepare(result,src,dst,gate)
+    base = Counter(plan[r.position]%K for r in rows if not r.optional)
+    losses = choose(ticks,base)
+    subset,room = coverage_cut(ticks,losses)
+    out,perm,denied,cert = materialize(data,src,dst,gate,plan,rows,ticks,losses)
     candidates = {plan[i]%K for i in perm}
     before,after = [Counter(p[i]%K for i in perm if i not in denied) for p in (plan,out)]
     info = [gate,len(candidates),len(before),len(after),sum(after.values()),
