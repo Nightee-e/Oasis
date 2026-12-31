@@ -1,0 +1,5 @@
+gate,reverse,required,optional,enabled,local_tag_disagreements,floor,longest
+early,0,320796,1421,468,24690,79,2
+early,1,320796,1093,342,24690,79,2
+original,0,322290,1145,372,24717,80,2
+original,1,322290,913,273,24717,80,2
