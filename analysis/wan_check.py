@@ -20,11 +20,13 @@ def pair(rows):
             all(r.get("relay_policy", "default") == policy for r in rows), "relay mismatch")
     slow = rows[0].get("mode") == "slow"
     phases = [("2a", 8), ("5", 20), ("10", 40), ("2b", 8)] if slow else PHASES
+    if rows[0].get("mode") == "pressure":
+        phases = [("full1", 60), ("cap3", 60), ("full2", 60)]
     out = []
     for role, other in (("mac", "win"), ("win", "mac")):
         r = sides[role]
         require(r["scope"] == "paired-iroh" and r["invalid"] == 0, "unpaired or invalid trial")
-        require((r.get("mode") == "slow") == slow, "different modes")
+        require(r.get("mode") == rows[0].get("mode"), "different modes")
         require(len(r["phases"]) == len(phases), "phases")
         if slow:
             rec = r["freshness"]
