@@ -24,6 +24,7 @@ CLOCK = time.perf_counter_ns
 NS = 10**9
 ALPN = b"oasis/paired-pose/1"
 HEAD = struct.Struct("!cBH")
+RELAY_POLICY = "default"
 MAX_AGE = 1800
 ROLES = ("mac", "win")
 
@@ -187,7 +188,18 @@ async def run_pair(conn, expected, side, scope):
     report = dict(scope=scope, role=ROLES[side], **summary(entries, sent, seen, ack, duplicate, invalid))
     if slow:
         report.update(mode="slow", freshness=freshness(entries, seen))
+    report["relay_policy"] = RELAY_POLICY
     return report
+
+
+def relay_mode():
+    default = iroh.RelayMode.default_mode()
+    if RELAY_POLICY == "default":
+        return default
+    require(RELAY_POLICY == "aps1-1", "relay not in experiment")
+    urls = [url for url in default.relay_map().urls() if url.startswith("https://aps1-1.")]
+    require(len(urls) == 1, "expected one aps1-1 entry in the default list")
+    return iroh.RelayMode.custom_from_urls(urls)
 
 
 async def endpoint(secret, loop=False):
@@ -198,11 +210,12 @@ async def endpoint(secret, loop=False):
     if loop:
         builder.bind_addr("127.0.0.1:0")
     else:
-        builder.relay_mode(iroh.RelayMode.default_mode())
+        builder.relay_mode(relay_mode())
     ep = await builder.bind()
     try:
         if not loop:
-            await asyncio.wait_for(ep.online(), 20)
+            await asyncio.wait_for(ep.online(), 25)
+            require(ep.addr().relay_url() in relay_mode().relay_map().urls(), "home relay")
         return ep
     except BaseException:
         await ep.close()
@@ -255,7 +268,13 @@ async def trial(args):
     scope = "paired-iroh"
     if args in (["loop"], ["bootstrap"]):
         return await same_machine(args == ["loop"])
-    relays = sorted(iroh.RelayMode.default_mode().relay_map().urls())
+    if args == ["online"]:
+        ep = await endpoint(iroh.SecretKey.generate())
+        try:
+            return [dict(relay_policy=RELAY_POLICY, online=True)]
+        finally:
+            await ep.close()
+    relays = sorted(relay_mode().relay_map().urls())
     if len(args) == 3 and args[0] == "host":
         expected = peer(args[1])
         target = PublicKey(bytes.fromhex(args[2]))
@@ -288,6 +307,10 @@ async def trial(args):
 
 if __name__ == "__main__":
     try:
+        if "--aps1" in sys.argv[1:3]:
+            RELAY_POLICY = "aps1-1"
+            sys.argv.remove("--aps1")
+            ALPN += b"/aps1"
         if sys.argv[1:2] == ["--slow"]:
             ALPN += b"/slow"
             sys.argv.pop(1)
