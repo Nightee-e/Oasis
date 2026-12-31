@@ -202,18 +202,25 @@ def relay_mode():
     return iroh.RelayMode.custom_from_urls(urls)
 
 
-async def endpoint(secret, loop=False):
+async def endpoint(secret, loop=False, *, alpn=None):
     builder = iroh.EndpointBuilder()
     builder.apply_minimal()
-    builder.alpns([ALPN])
+    builder.alpns([ALPN if alpn is None else alpn])
     builder.secret_key(secret.to_bytes())
     if loop:
         builder.bind_addr("127.0.0.1:0")
+        # iroh also creates an IPv6 socket unless explicitly bound.
+        builder.bind_addr("[::1]:0")
     else:
         builder.relay_mode(relay_mode())
     ep = await builder.bind()
     try:
-        if not loop:
+        if loop:
+            sockets = ep.bound_sockets()
+            require(bool(sockets) and all(s.startswith(("127.0.0.1:", "[::1]:"))
+                                          for s in sockets), "non-loopback bind")
+            require(ep.addr().relay_url() is None, "unexpected relay")
+        else:
             await asyncio.wait_for(ep.online(), 25)
             require(ep.addr().relay_url() in relay_mode().relay_map().urls(), "home relay")
         return ep
