@@ -97,6 +97,27 @@ class FixedShare(unittest.TestCase):
         self.assertEqual(end-start,174804514)
         self.assertEqual(sum(t>=end or t+4768<=start for t in seq),33)
 
+    def test_one_person_per_fixed_reservation(self):
+        _,full = f.allocate(self.aligned)
+        # Continue around 2500 matchings per phase without resetting each second.
+        phases = [[] for _ in range(4)]
+        for r in full:
+            if r["kind"]=="pose":
+                phases[int(r["id"])%4].append((int(r["cycle"]),int(r["start_ns"])))
+        self.assertEqual([len(s) for s in phases],[14085,14085,14040,14040])
+        self.assertGreater(91112960+596*10000*6,125000000)
+        for degree,minimum,misses,gap in ((10000,5,17,199761600),(5000,11,10,122992672),
+                                          (2500,22,6,75869632),(1250,45,4,52915104)):
+            worst = longest = 0
+            for p,seq in enumerate(phases):
+                n = len(range(p,degree,4))
+                self.assertGreaterEqual(n,max(Counter(c for c,_ in seq).values()))
+                self.assertEqual(len(seq)//n,minimum)
+                after = seq[n:]+[(c+90,t+10**9) for c,t in seq[:n]]
+                worst = max(worst,max(b-a-1 for (a,_),(b,_) in zip(seq,after)))
+                longest = max(longest,max(b-a for (_,a),(_,b) in zip(seq,after)))
+            self.assertEqual((worst,longest),(misses,gap))
+
 
 if __name__=="__main__":
     unittest.main()
