@@ -42,3 +42,15 @@ async def link(a, b, stop):
 Windows 上两个独立 Unity 测试进程通过仅回环的 iroh 连接完成一轮。两个门面分别读到 602 和 551 个角色色像素。访客收到 79 份，主端收到 88 份，双方均通过位置、朝向检查，主端收到离场确认。访客提交 89 份，主端停止接收前少计一份，无法据此判断丢包。此轮两端均在 Windows。
 
 `python -IB -m unittest discover -s analysis -p 'test_portal*.py'` 在上述三项依赖齐全时覆盖本机 HTTP、SSE、两端数据报通路和逐行报告核验。单元测试使用合成数据。只有实际 Player 运行生成的报告可用于判定本机的 Unity 客户端表现。
+
+## 在 Windows 上用浏览器和原生窗口会合
+
+同一 Unity 场景另用 WebGL 构建。浏览器通过[原生 EventSource](https://developer.mozilla.org/en-US/docs/Web/API/EventSource)订阅两边的姿态，网页和接口共用本机回环地址。参见 [Unity WebGL 网络限制](https://docs.unity3d.com/2022.3/Documentation/Manual/webgl-networking.html)。两份构建均保留在本机。
+
+| 检查 | 实测结果 |
+|---|---|
+| 原生端走进 B，浏览器留在 B | 两边门面分别读到 602 和 609 个角色色像素。原生端送出 84 份，浏览器送出 129 份，对端分别收到 84 和 129 份。 |
+| 会合后重放来自 A 的旧姿态 | 浏览器在 B 观测到头部坐标 x 为 39.68、z 为 1.02，朝向 z 分量为 −1。重放后未报告退回 A，离场时门面角色色像素为零，原生端收到确认。 |
+| 浏览器从 B 按 W 进 A | 可玩版读取同一对 Core 已提交的球体位置，两边高度都发生变化。浏览器发布的姿态从 B 切换到 A。 |
+
+前两项使用固定球体的访客测试环境，第三项使用动态双世界。三项均在同一台 Windows 上完成。下一步要在两台设备各自的画面上确认同一个人穿门前后连续可见，同时区分姿态延迟和明确离场。
