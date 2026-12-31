@@ -3,7 +3,11 @@
 const HIGH: usize = 306;
 const FRAME_NS: usize = 596 * 8;
 
-fn calendar(split: bool, mut emit: impl FnMut(usize, &'static str, usize, usize, usize, usize)) {
+fn calendar(
+    split: bool,
+    aligned: bool,
+    mut emit: impl FnMut(usize, &'static str, usize, usize, usize, usize),
+) {
     let low: [Vec<_>; 4] = std::array::from_fn(|p| (HIGH..1250).filter(|g| g % 4 == p).collect());
     let mut cursor = [0; 4];
     for j in 0..40 {
@@ -28,8 +32,10 @@ fn calendar(split: bool, mut emit: impl FnMut(usize, &'static str, usize, usize,
             let r = phase(p);
             let count = match (edge, r) {
                 (0, 0) => 0,
+                (0, _) if aligned => [100, 112, 112, 100][p],
                 (0, _) => [100, 110, 110, 100][p],
                 (1, 0) => 112,
+                (_, 0) if aligned => 152,
                 (_, 0) => [152, 153, 153, 152][p],
                 _ => low[p].len(),
             };
@@ -84,14 +90,16 @@ fn main() {
     use std::io::{self, Write};
     let args: Vec<_> = std::env::args().skip(1).collect();
     assert!(
-        args.is_empty() || args == ["--split-feedback"],
-        "usage: slots [--split-feedback]"
+        args.is_empty() || args == ["--split-feedback"] || args == ["--fixed-base"],
+        "usage: slots [--split-feedback | --fixed-base]"
     );
     let mut out = io::BufWriter::new(io::stdout().lock());
     writeln!(out, "period,kind,id,count,cycle,start_ns").unwrap();
-    calendar(!args.is_empty(), |j, kind, g, n, c, at| {
-        writeln!(out, "{j},{kind},{g},{n},{c},{at}").unwrap()
-    });
+    calendar(
+        !args.is_empty(),
+        args == ["--fixed-base"],
+        |j, kind, g, n, c, at| writeln!(out, "{j},{kind},{g},{n},{c},{at}").unwrap(),
+    );
     out.flush().unwrap();
 }
 
@@ -104,7 +112,7 @@ mod tests {
         let mut seen = vec![[false; 90]; 1250];
         let mut end = 1_000_000;
         let mut public = [[0; 3]; 40];
-        calendar(false, |j, kind, id, n, cycle, start| {
+        calendar(false, false, |j, kind, id, n, cycle, start| {
             assert!(start >= end);
             let width = match kind {
                 "pose" => {

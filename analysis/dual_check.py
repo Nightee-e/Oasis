@@ -14,7 +14,7 @@ def check(ok,reason):
         raise ValueError(reason)
 
 
-def verify(rows):
+def verify(rows,uniform=None):
     # Expand the existing public matching demands over a full second.
     expected = Counter()
     for a,b,count,size in mac["dual_batches"](64,1):
@@ -46,7 +46,8 @@ def verify(rows):
             check(release<=start and end<=release+19*MS,"public timing")
             margin = min(margin,release+19*MS-end)
     check(end<=1001*MS and seen==expected,"cross-second boundary or public counts")
-    check(all(mask.bit_count()==(79 if g<306 else 34) for g,mask in enumerate(masks)),
+    check(all(mask.bit_count()==(uniform if uniform is not None else 79 if g<306 else 34)
+              for g,mask in enumerate(masks)),
           "delivery count")
     return masks,margin
 
