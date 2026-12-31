@@ -6,6 +6,7 @@
 import asyncio
 from collections import Counter
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -15,6 +16,7 @@ from iroh.iroh_ffi import uniffi_set_default_event_loop
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import wan_probe as w
+from wan_access import own_sockets
 
 PROTOCOL = b"oasis/paired-idle/1"
 
@@ -97,6 +99,12 @@ async def main(run, args):
     uniffi_set_default_event_loop(asyncio.get_running_loop())
     if args == ["loop"]:
         return await local(run)
+    access = args[:1] == ["--access"]
+    if access:
+        args = args[1:]
+        w.require(os.environ.get("NO_PROXY") == "*" and not any(
+            k.lower() in ("http_proxy", "https_proxy", "all_proxy", "socks_proxy")
+            for k in os.environ), "expected proxy-free test environment")
     alpn = PROTOCOL
     if args[:1] == ["--aps1"]:
         args = args[1:]
@@ -105,6 +113,9 @@ async def main(run, args):
     async with w.paired_endpoint(args, alpn) as ((conn, _, side), ep):
         report = await watch(run, w.ROLES[side], conn, ep, 30, "paired-idle")
         report["relay_policy"] = w.RELAY_POLICY
+        if access:
+            report["proxy_env"] = "cleared"
+            report["tcp_at_end"] = await asyncio.to_thread(own_sockets)
         # Keep the endpoint open briefly for the peer's final sample.
         await asyncio.sleep(2)
         return [report]
