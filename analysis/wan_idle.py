@@ -97,8 +97,14 @@ async def main(run, args):
     uniffi_set_default_event_loop(asyncio.get_running_loop())
     if args == ["loop"]:
         return await local(run)
-    async with w.paired_endpoint(args, PROTOCOL) as ((conn, _, side), ep):
+    alpn = PROTOCOL
+    if args[:1] == ["--aps1"]:
+        args = args[1:]
+        w.RELAY_POLICY = "aps1-1"
+        alpn += b"/aps1"
+    async with w.paired_endpoint(args, alpn) as ((conn, _, side), ep):
         report = await watch(run, w.ROLES[side], conn, ep, 30, "paired-idle")
+        report["relay_policy"] = w.RELAY_POLICY
         # Keep the endpoint open briefly for the peer's final sample.
         await asyncio.sleep(2)
         return [report]
