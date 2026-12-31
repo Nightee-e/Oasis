@@ -1,0 +1,54 @@
+gate,mask,target,witnesses,capacity,groups
+early,full,206,13,12,194 206 208 210 212 214 216 218 232 234 236 238 246
+early,full,512,1,0,512
+early,full,536,2,1,534 536
+early,full,628,1,0,628
+early,full,755,2,1,753 755
+early,full,763,3,2,754 761 763
+early,full,861,1,0,861
+early,full,1062,1,0,1062
+early,full,1153,9,8,1145 1147 1149 1151 1153 1155 1157 1159 1161
+early,full,1162,1,0,1162
+early,full,1171,5,4,1163 1165 1167 1169 1171
+early,parity,206,13,12,194 206 208 210 212 214 216 218 232 234 236 238 246
+early,parity,536,2,1,534 536
+early,parity,628,1,0,628
+early,parity,629,4,3,621 623 629 661
+early,parity,655,1,0,655
+early,parity,659,2,1,657 659
+early,parity,663,4,3,621 623 661 663
+early,parity,754,1,0,754
+early,parity,755,2,1,753 755
+early,parity,761,2,1,754 761
+early,parity,833,1,0,833
+early,parity,867,3,2,863 865 867
+early,parity,1062,1,0,1062
+original,full,238,1,0,238
+original,full,498,1,0,498
+original,full,542,2,1,538 542
+original,full,552,1,0,552
+original,full,566,2,1,564 566
+original,full,631,5,4,627 631 633 637 641
+original,full,638,1,0,638
+original,full,649,1,0,649
+original,full,755,2,1,753 755
+original,full,758,2,1,756 758
+original,full,763,2,1,761 763
+original,full,833,1,0,833
+original,full,1062,1,0,1062
+original,full,1144,2,1,1144 1160
+original,full,1145,8,7,1145 1147 1151 1153 1155 1157 1159 1161
+original,parity,234,1,0,234
+original,parity,246,6,5,220 222 224 226 244 246
+original,parity,552,1,0,552
+original,parity,586,1,0,586
+original,parity,631,5,4,627 631 633 637 641
+original,parity,638,1,0,638
+original,parity,643,1,0,643
+original,parity,649,1,0,649
+original,parity,763,2,1,761 763
+original,parity,833,1,0,833
+original,parity,867,5,4,859 861 863 865 867
+original,parity,1013,7,6,1001 1003 1005 1007 1009 1011 1013
+original,parity,1024,1,0,1024
+original,parity,1062,1,0,1062
