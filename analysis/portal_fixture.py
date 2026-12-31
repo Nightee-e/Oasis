@@ -7,7 +7,6 @@ import argparse
 import asyncio
 from contextlib import asynccontextmanager, AsyncExitStack, suppress
 import json
-import math
 from pathlib import Path
 
 from aiohttp import web
@@ -37,7 +36,8 @@ def validate(room, frame):
         raise ValueError("head and two hands")
     for part in pose:
         if (not isinstance(part, list) or len(part) != 7 or
-                any(type(x) not in (int, float) or not math.isfinite(x) for x in part)):
+                any(type(x) not in (int, float) or not -1e6 <= x <= 1e6 for x in part) or
+                abs(sum(x*x for x in part[3:]) - 1) > .01):
             raise ValueError("invalid transform")
     return seq, pose
 

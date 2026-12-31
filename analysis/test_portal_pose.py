@@ -42,6 +42,19 @@ class Wire(unittest.TestCase):
             with self.assertRaises(ValueError):
                 p.encode(p.A, frame(p.A, n))
 
+    def test_core_transform_limits(self):
+        for index, value in ((0, 1_000_001), (6, 0), (6, 1.01)):
+            bad = frame(p.A, 2)
+            bad["head_hands"][1][index] = value
+            with self.assertRaises(ValueError):
+                p.encode(p.A, bad)
+            values = [x for part in bad["head_hands"] for x in part]
+            with self.assertRaises(ValueError):
+                p.decode(p.PACKET.pack(0, 2, *values))
+        allowed = frame(p.A, 3)
+        allowed["head_hands"][1][0] = -1_000_000
+        p.decode(p.encode(p.A, allowed))
+
 
 class Local(unittest.IsolatedAsyncioTestCase):
     async def test_pair(self):
