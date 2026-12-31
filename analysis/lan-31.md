@@ -32,7 +32,7 @@ Mac 的 34 Hz 三次一次等待，调用延后 P95 均约 5.03 ms，分段后�
 | 3 | QUIC | 1,755 | 1,756 | [1,688](clock-link-quic3-windows.jsonl) | [1,720](clock-link-quic3-mac.jsonl) |
 | 4 | UDP | 1,754 | 1,755 | [1,732](clock-link-udp4-windows.jsonl) | [1,745](clock-link-udp4-mac.jsonl) |
 
-Windows 与 Mac 使用同一轮源码。Windows 下载依赖索引超时，另用[本地锁定版本](../research/visibility/clock-link/Cargo.windows.lock)编译，rustls 0.23.48、Tokio 1.54.1。Mac 用[仓库原锁文件](../research/visibility/clock-link/Cargo.lock)，rustls 0.23.49、Tokio 1.55.1。两端 Quinn 0.11.12。短试验有时段、系统、依赖差异，无法据此决定最终协议。
+Windows 与 Mac 使用同一轮源码。Windows 下载依赖索引超时，另用[当时的本地锁定版本](https://github.com/Nightee-e/Oasis/blob/49a4c3fb5bf9eaa3462188ae5321e3be62af5053/research/visibility/clock-link/Cargo.windows.lock)编译，rustls 0.23.48、Tokio 1.54.1。Mac 用[仓库原锁文件](https://github.com/Nightee-e/Oasis/blob/49a4c3fb5bf9eaa3462188ae5321e3be62af5053/research/visibility/clock-link/Cargo.lock)，rustls 0.23.49、Tokio 1.55.1。两端 Quinn 0.11.12。短试验有时段、系统、依赖差异，无法据此决定最终协议。
 
 ## Mac 远程触发两个隔离世界
 

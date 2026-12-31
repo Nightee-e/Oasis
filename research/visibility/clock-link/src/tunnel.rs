@@ -18,15 +18,16 @@ use tokio::{io::ReadBuf, time::timeout};
 struct Fixed {
     io: tokio::net::UdpSocket,
     peer: SocketAddr,
-    budget: Option<Mutex<limit::Bucket>>,
+    budget: Option<governor::DefaultDirectRateLimiter>,
+    ready: Mutex<Instant>,
     emitted: Arc<AtomicU64>,
 }
 #[derive(Debug)]
 struct Writer(Arc<Fixed>, Option<Pin<Box<tokio::time::Sleep>>>);
 impl UdpPoller for Writer {
     fn poll_writable(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        if let Some(bucket) = &self.0.budget {
-            let at = bucket.lock().unwrap().ready;
+        if self.0.budget.is_some() {
+            let at = *self.0.ready.lock().unwrap();
             if at > Instant::now() {
                 let sleep = self
                     .1
@@ -48,22 +49,22 @@ impl AsyncUdpSocket for Fixed {
         if t.destination != self.peer || t.segment_size.is_some() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let size = t.contents.len() as u64 + 28;
-        let mut gate = self.budget.as_ref().map(|b| b.lock().unwrap());
-        if let Some(bucket) = &mut gate {
-            if size > 2048 {
-                return Err(io::ErrorKind::InvalidInput.into());
-            }
-            if !bucket.allow(Instant::now(), size) {
-                return Err(io::ErrorKind::WouldBlock.into());
+        let size = std::num::NonZeroU32::new(t.contents.len() as u32 + 28).unwrap();
+        if let Some(budget) = &self.budget {
+            match budget.check_n(size) {
+                Ok(Ok(())) => {}
+                Ok(Err(later)) => {
+                    *self.ready.lock().unwrap() = later.earliest_possible();
+                    return Err(io::ErrorKind::WouldBlock.into());
+                }
+                Err(_) => return Err(io::ErrorKind::InvalidInput.into()),
             }
         }
         if self.io.try_send(t.contents)? != t.contents.len() {
             return Err(io::ErrorKind::WriteZero.into());
         }
-        if let Some(bucket) = &mut gate {
-            bucket.debit(size);
-            self.emitted.fetch_add(size, Ordering::Relaxed);
+        if self.budget.is_some() {
+            self.emitted.fetch_add(size.get().into(), Ordering::Relaxed);
         }
         Ok(())
     }
@@ -196,9 +197,28 @@ async fn connect(
     socket.set_nonblocking(true).map_err(|_| "nonblocking")?;
     let fixed = Fixed {
         emitted,
-        budget: (auth.mode == b'L').then(|| Mutex::new(limit::Bucket::new(limit::rate(auth.run)))),
+        budget: matches!(auth.mode, b'L' | b'B')
+            .then(|| governor::RateLimiter::direct(limit::quota(limit::rate(auth.run)))),
+        ready: Mutex::new(Instant::now()),
         io: tokio::net::UdpSocket::from_std(socket).map_err(|_| "tokio")?,
         peer,
+    };
+    #[cfg(test)]
+    let role = if auth.mode == b'B' {
+        let mut transport = quinn::TransportConfig::default();
+        transport.datagram_send_buffer_size(1024);
+        let mut role = role;
+        match &mut role {
+            Role::Server(s) => {
+                s.transport_config(Arc::new(transport));
+            }
+            Role::Client(c) => {
+                c.transport_config(Arc::new(transport));
+            }
+        }
+        role
+    } else {
+        role
     };
     let (server, client) = match role {
         Role::Server(s) => (Some(s), None),
@@ -278,24 +298,30 @@ mod tests {
     #[test]
     #[ignore = "37 seconds of two-way QUIC traffic on loopback"]
     fn shaped_loopback() {
-        local_shaped(limit::run)
+        local_shaped(b'L', limit::run)
+    }
+
+    #[test]
+    #[ignore = "37 seconds of mixed QUIC traffic with a 1 KiB send buffer"]
+    fn bounded_queue_loopback() {
+        local_shaped(b'B', limit::run)
     }
 
     #[test]
     #[ignore = "74 seconds of isolated stage and pose traffic on loopback"]
     fn isolated_loopback() {
-        local_shaped(|ch, auth| limit::isolated(ch, auth, false));
-        local_shaped(|ch, auth| limit::isolated(ch, auth, true));
+        local_shaped(b'L', |ch, auth| limit::isolated(ch, auth, false));
+        local_shaped(b'L', |ch, auth| limit::isolated(ch, auth, true));
     }
 
-    fn local_shaped(exercise: fn(&dyn Channel, &Auth) -> Result<()>) {
+    fn local_shaped(mode: u8, exercise: fn(&dyn Channel, &Auth) -> Result<()>) {
         let (a, b) = local_pair();
         let check = |who, socket| {
             with_channel(
                 socket,
                 &Auth {
                     key: hmac::Key::new(hmac::HMAC_SHA256, &[19; 32]),
-                    mode: b'L',
+                    mode,
                     run: 9,
                     who,
                 },

@@ -56,7 +56,11 @@ class Receipts(unittest.TestCase):
                 self.assertEqual(r["unauthorized"],0)
 
     def test_isolated_counts(self):
-        data = rows("shaped-loopback-windows")
+        for run in ("loopback","repeat","governor"):
+            with self.subTest(run=run):
+                self.check_isolated(rows("shaped-"+run+"-windows"))
+
+    def check_isolated(self,data):
         self.assertEqual(len(data),24)
         for kind in ("mixed","pose","stage"):
             block = [r for r in data if r["load"]==kind]
@@ -66,6 +70,21 @@ class Receipts(unittest.TestCase):
             for r in block:
                 self.assertEqual(r["scope"],"win-loopback")
                 self.assertEqual(r["attempted"],r["pose_ack"]+r["stage_ack"])
+
+    def test_bounded_queue(self):
+        original = [r for r in rows("shaped-governor-windows") if r["load"]=="mixed"]
+        capped = rows("shaped-queue-windows")
+        self.assertEqual(len(capped),8)
+        for before,r in zip(original,capped,strict=True):
+            for key in ("scope","load","kib","cut","mode","endpoint","segment","attempted"):
+                self.assertEqual(before[key],r[key])
+            peer = next(p for p in capped if p["segment"]==r["segment"]
+                        and p["endpoint"]!=r["endpoint"])
+            self.assertEqual(r["accepted"],r["attempted"])
+            self.assertLessEqual(r["pose_ack8"],r["pose_ack"])
+            self.assertLessEqual(r["pose_ack"],peer["pose_seen"])
+            self.assertLessEqual(r["stage_ack"],peer["copies"])
+            self.assertLessEqual(r["ack50"],peer["unique"])
 
 
 if __name__=="__main__":

@@ -73,4 +73,18 @@ Windows 与 Mac 在同一局域网双向发送。两条逻辑路径共享物理�
 
 [本地对照数据](shaped-loopback-windows.jsonl)中 endpoint 0 和 1 均在 Windows。[反序复测](shaped-repeat-windows.jsonl)先做分项再混合。单项仍全部及时，混合时公共画面为 64 / 1,250，好友为 35 / 1,120。对照只移去某类负载，没有把它实际转到另一台设备。目标是筛掉不可持续的分工。下一步应在独立设备上验证重新分配后的总流量、接手者及其好友的体验，不能把这组回环数字当作跨设备承诺。
 
-在 [Rust 实验目录](../research/visibility/clock-link/)执行 `cargo test --locked --release shaped_loopback -- --ignored --nocapture` 和 `cargo test --locked --release isolated_loopback -- --ignored --nocapture` 可在本地重跑三组负载。余下的时钟、采样与跨机故障证据见[双机记录](lan-31.md)。
+## 换用开源组件复核
+
+上面的双机和第一批本机结果来自[原版实验](https://github.com/Nightee-e/Oasis/tree/49a4c3fb5bf9eaa3462188ae5321e3be62af5053/research/visibility/clock-link)。双机退出后，在 Windows 本机用 [governor](https://github.com/boinkor-net/governor) 0.10.4 替换自写额度更新逻辑。依照 Core 已有的按字节计费方式，使用 [Quota](https://docs.rs/governor/latest/governor/struct.Quota.html) 和 [check_n](https://docs.rs/governor/latest/governor/type.DefaultDirectRateLimiter.html) 一次申请整包额度，逐字节时间向上取整到纳秒。突发额度保持实验值 2,048 B。底层套接字拒绝写入也可能消耗已批准的额度。
+
+再只改 [Quinn 的 datagram_send_buffer_size](https://docs.rs/quinn/latest/quinn/struct.TransportConfig.html#method.datagram_send_buffer_size)，将发送缓存限制在 1 KiB。Quinn 会在需要空间时[丢弃未发出的旧数据报](https://docs.rs/quinn/latest/quinn/struct.Connection.html#method.send_datagram)。同一连接内公共画面、好友动作及应用回执都会受影响。下面各轮都在 Windows 回环上，使用 Windows 版依赖，28 KiB/s，T、D 合计。实验没有向 Mac 重新发包。
+
+| 测试 | 实收公共代 / 可达代 | 公共代 50 ms 内回执 | 实收动作 / 计划 | 动作 8 ms 内回执 | 已收到回执中的最慢值 |
+|---|---:|---:|---:|---:|---:|
+| [governor 与默认缓存，混合](shaped-governor-windows.jsonl) | 1,250 / 1,250 | 62 | 1,120 / 1,120 | 29 | 2,195.97 ms |
+| [governor 与 1 KiB 缓存，混合](shaped-queue-windows.jsonl) | 1,146 / 1,250 | 127 | 941 / 1,120 | 31 | 124.19 ms |
+| [governor，分开承担](shaped-governor-windows.jsonl) | 1,250 / 1,250 | 1,250 | 1,120 / 1,120 | 1,120 | 2.47 ms |
+
+这里的可达代已扣除主动停发造成的缺代。1 KiB 下所有发送调用都获接纳，仍有 179 个动作未在对端观察到。没有回执的包不参与最慢值计算，不能把 124.19 ms 当成所有包的时延上界。这个设置仅用于本机对照。现阶段优先将任务拆分给有可用余量的设备。
+
+在 [Rust 实验目录](../research/visibility/clock-link/)运行 `cargo test --locked --release -- --ignored --test-threads=1 --nocapture` 可依次测小缓存、分开承担及默认缓存混合。所有测试只连接回环地址。原始测试输出中的 mac 和 win 是本机协议角色，归档时已改为端点 0、1。其余时钟、采样与跨机故障证据见[双机记录](lan-31.md)。

@@ -3,35 +3,11 @@ use super::*;
 const MS: u64 = 1_000_000;
 const STRIDE: u64 = 9 * NS;
 
-// Byte-nanoseconds avoid rounding down each refill. One bucket per local endpoint.
-#[derive(Debug)]
-pub(super) struct Bucket {
-    rate: u64,
-    tokens: u64,
-    last: Instant,
-    pub ready: Instant,
-}
-impl Bucket {
-    pub fn new(rate: u64) -> Self {
-        let now = Instant::now();
-        Self {
-            rate,
-            tokens: 2048 * NS,
-            last: now,
-            ready: now,
-        }
-    }
-    pub fn allow(&mut self, now: Instant, size: u64) -> bool {
-        let ns = now.duration_since(self.last).as_nanos().min(NS as u128) as u64;
-        self.last = now;
-        self.tokens = (self.tokens + ns * self.rate).min(2048 * NS);
-        let need = (size * NS).saturating_sub(self.tokens);
-        self.ready = now + Duration::from_nanos(need.div_ceil(self.rate));
-        need == 0
-    }
-    pub fn debit(&mut self, size: u64) {
-        self.tokens -= size * NS;
-    }
+// Match Core's conservative per-byte rounding. Keep the measured 2048-byte burst.
+pub(super) fn quota(bytes_per_second: u64) -> governor::Quota {
+    governor::Quota::with_period(Duration::from_nanos(NS.div_ceil(bytes_per_second)))
+        .unwrap()
+        .allow_burst(std::num::NonZeroU32::new(2048).unwrap())
 }
 
 pub(super) fn rate(run: u8) -> u64 {
@@ -239,20 +215,20 @@ fn run_jobs(ch: &dyn Channel, auth: &Auth, jobs: &[Job]) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
-    fn token_bucket() {
-        let now = Instant::now();
-        let mut b = Bucket::new(28 * 1024);
-        let begin = now + Duration::from_millis(1);
-        assert!(b.allow(begin, 2048));
-        b.debit(2048);
-        assert!(!b.allow(begin, 28));
-        assert_eq!(b.ready, begin + Duration::from_nanos(976563));
-        assert!(!b.allow(begin + Duration::from_nanos(976562), 28));
-        assert!(b.allow(begin + Duration::from_nanos(976563), 28));
-        b.debit(28);
-        assert!(b.allow(begin + Duration::from_secs(2), 2048));
-        b.debit(2048);
-        assert!(!b.allow(begin + Duration::from_secs(2), 1));
+    fn datagram_quota() {
+        use governor::{clock::FakeRelativeClock, RateLimiter};
+        use std::num::NonZeroU32;
+        let clock = FakeRelativeClock::default();
+        let limiter = RateLimiter::direct_with_clock(quota(rate(9)), clock.clone());
+        let spend = |size| limiter.check_n(NonZeroU32::new(size).unwrap());
+        assert!(spend(2049).is_err());
+        assert!(spend(2048).unwrap().is_ok());
+        assert!(spend(28).unwrap().is_err());
+        let nanos = NS.div_ceil(rate(9)) * 28;
+        clock.advance(Duration::from_nanos(nanos - 1));
+        assert!(spend(28).unwrap().is_err());
+        clock.advance(Duration::from_nanos(1));
+        assert!(spend(28).unwrap().is_ok());
     }
 
     #[test]
