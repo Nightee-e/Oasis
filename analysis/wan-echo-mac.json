@@ -1,0 +1,68 @@
+{
+  "scope": "paired-iroh-echo",
+  "connect_us": 497437,
+  "initial": "relay",
+  "stream_us": 756067,
+  "datagrams": [
+    [
+      0,
+      "relay",
+      "relay",
+      1005639
+    ],
+    [
+      1,
+      "relay",
+      "relay",
+      562606
+    ],
+    [
+      2,
+      "relay",
+      "relay",
+      605447
+    ],
+    [
+      3,
+      "relay",
+      "relay",
+      496860
+    ],
+    [
+      4,
+      "relay",
+      "relay",
+      1110103
+    ],
+    [
+      5,
+      "relay",
+      "relay",
+      800353
+    ],
+    [
+      6,
+      "relay",
+      "relay",
+      517033
+    ],
+    [
+      7,
+      "relay",
+      "relay",
+      508825
+    ],
+    [
+      8,
+      "relay",
+      "relay",
+      806897
+    ],
+    [
+      9,
+      "relay",
+      "relay",
+      504440
+    ]
+  ]
+}
