@@ -11,6 +11,27 @@ from wan_check import pair, require
 TRIALS = ("pose", "slow", "aps1")
 
 
+def gap_excess_floor_us(fresh, threshold_us):
+    """Lower bound on time with no new receipt in the past threshold_us.
+
+    Use the same nearest-rank p95 as wan_probe. Rounding there is upward,
+    so subtract one microsecond from each quantile before using it.
+    """
+    require(type(threshold_us) is int and threshold_us >= 0, "gap threshold")
+    if not fresh:
+        return None
+    count = fresh["advanced"] - 1
+    if count < 1:
+        return 0
+    rank = (95 * count + 99) // 100
+    maximum = fresh["gap_max_us"]
+    p95 = fresh["gap_p95_us"]
+    require(type(maximum) is int and type(p95) is int and 0 <= p95 <= maximum,
+            "gap quantiles")
+    return (max(0, maximum - 1 - threshold_us)
+            + (count - rank) * max(0, p95 - 1 - threshold_us))
+
+
 def load_pair(folder, name):
     reports = {}
     for role in ("mac", "win"):
@@ -38,7 +59,8 @@ def comparison(folder):
                        not_seen=n["sent"]-n["received"], seen_not_acked=n["received"]-n["ack"],
                        receive_gap_max_us=fresh.get("gap_max_us"),
                        receive_gap_p95_us=fresh.get("gap_p95_us"),
-                       receiver_delay_range_us=fresh.get("delay_range_us"))
+                       receiver_delay_range_us=fresh.get("delay_range_us"),
+                       no_refresh_over_500ms_floor_us=gap_excess_floor_us(fresh, 500_000))
 
 
 if __name__ == "__main__":

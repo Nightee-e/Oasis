@@ -9,7 +9,12 @@ from contextlib import redirect_stdout
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import wan_check as audit
-import wan_probe as probe
+try:
+    import wan_probe as probe
+except ModuleNotFoundError as error:
+    if __name__ == "__main__" or error.name not in {"iroh", "nacl"}:
+        raise
+    raise unittest.SkipTest("install the dependencies from wan_probe.py for probe tests") from error
 
 
 class Trial(unittest.TestCase):

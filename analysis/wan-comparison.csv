@@ -1,0 +1,7 @@
+trial,sender,recipient,sent,received,ack,ack8,ack50,relay,ip,unknown,not_seen,seen_not_acked,receive_gap_max_us,receive_gap_p95_us,receiver_delay_range_us,no_refresh_over_500ms_floor_us
+pose,mac,win,177,177,70,0,0,177,0,0,0,107,,,,
+pose,win,mac,177,148,148,0,0,177,0,0,29,0,,,,
+slow,mac,win,76,76,76,0,0,76,0,0,0,0,522964,503146,37571,32398
+slow,win,mac,76,76,76,0,0,76,0,0,0,0,1571010,1052176,1374569,2727534
+aps1,mac,win,76,76,76,0,0,76,0,0,0,0,1281906,796923,848850,1672671
+aps1,win,mac,76,76,76,0,0,76,0,0,0,0,1366706,898932,1933255,2063498
