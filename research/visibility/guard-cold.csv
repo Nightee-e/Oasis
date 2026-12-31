@@ -1,0 +1,9 @@
+gate,rule,extra,held,impossible,exact_risk,pushed,sum_ns,max_ns,chain,chain_max_ns,extra244,extra246
+early,off,3352,0,0,364,344,2180,14,2408,14,8,8
+early,exact,2988,364,364,0,0,0,0,0,0,4,4
+early,ns,3008,344,248,20,0,0,0,0,0,4,4
+early,ns1,2988,364,364,0,0,0,0,0,0,4,4
+original,off,2744,0,0,348,324,2152,15,2316,15,8,8
+original,exact,2396,348,348,0,0,0,0,0,0,8,0
+original,ns,2420,324,232,24,0,0,0,0,0,8,0
+original,ns1,2396,348,348,0,0,0,0,0,0,8,0
