@@ -83,8 +83,8 @@ def actions(mode, lag, outage=None, repair=True):
         previous = targets
 
 
-def schedule(calendar, q, mode, lag, outage=None, repair=True):
-    gate = Gate(calendar)
+def schedule(calendar, q, mode, lag, outage=None, repair=True, *, initial_debt=0):
+    gate = Gate(calendar, initial_debt=initial_debt)
     tickets = []
     for job in actions(mode, lag, outage, repair):
         if job.repair and tickets[-1].at >= job.release:

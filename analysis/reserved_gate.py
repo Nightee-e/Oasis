@@ -39,9 +39,15 @@ class Calendar:
 
 class Gate:
     """Online admission in submission order. Rejection does not consume credit."""
-    def __init__(self, calendar):
+    def __init__(self, calendar, *, initial_debt=0):
+        # Virtual time still owed at the beginning of this reservation horizon.
+        if (type(initial_debt) is not int or
+                not 0 <= initial_debt <= calendar.burst * calendar.period or
+                (calendar.due and initial_debt > calendar.due[0])):
+            raise ValueError("initial debt conflicts with reservations")
         self.calendar = calendar
-        self.index = self.finish = self.last = 0
+        self.index = self.last = 0
+        self.finish = initial_debt
 
     def place(self, release, deadline, size):
         c = self.calendar
