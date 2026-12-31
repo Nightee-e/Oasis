@@ -1,5 +1,8 @@
 //! Two logical stage lanes and simultaneous poses on one QUIC connection.
 use super::*;
+#[cfg(test)]
+#[path = "handoff.rs"]
+mod handoff;
 const MS: u64 = 1_000_000;
 const STRIDE: u64 = 9 * NS;
 
@@ -20,6 +23,7 @@ pub(super) fn rate(run: u8) -> u64 {
 fn case(run: u8, k: usize) -> (bool, bool) {
     [(false, false), (true, false), (true, true), (false, true)][if run < 10 { k } else { 3 - k }]
 }
+#[derive(Clone, Copy)]
 struct Job {
     k: usize,
     at: u64,

@@ -18,7 +18,7 @@ use tokio::{io::ReadBuf, time::timeout};
 struct Fixed {
     io: tokio::net::UdpSocket,
     peer: SocketAddr,
-    budget: Option<governor::DefaultDirectRateLimiter>,
+    budget: Option<Arc<governor::DefaultDirectRateLimiter>>,
     ready: Mutex<Instant>,
     emitted: Arc<AtomicU64>,
 }
@@ -189,22 +189,22 @@ fn negotiate(socket: &UdpSocket, auth: &Auth) -> Result<Role> {
 async fn connect(
     socket: UdpSocket,
     role: Role,
-    auth: &Auth,
+    _auth: &Auth,
     emitted: Arc<AtomicU64>,
+    budget: Option<Arc<governor::DefaultDirectRateLimiter>>,
 ) -> Result<(Endpoint, Connection)> {
     let peer = socket.peer_addr().map_err(|_| "peer")?;
     socket.set_read_timeout(None).map_err(|_| "timeout")?;
     socket.set_nonblocking(true).map_err(|_| "nonblocking")?;
     let fixed = Fixed {
         emitted,
-        budget: matches!(auth.mode, b'L' | b'B')
-            .then(|| governor::RateLimiter::direct(limit::quota(limit::rate(auth.run)))),
+        budget,
         ready: Mutex::new(Instant::now()),
         io: tokio::net::UdpSocket::from_std(socket).map_err(|_| "tokio")?,
         peer,
     };
     #[cfg(test)]
-    let role = if auth.mode == b'B' {
+    let role = if _auth.mode == b'B' {
         let mut transport = quinn::TransportConfig::default();
         transport.datagram_send_buffer_size(1024);
         let mut role = role;
@@ -264,7 +264,12 @@ fn with_channel(
         .build()
         .map_err(|_| "runtime")?;
     let emitted = Arc::new(AtomicU64::new(0));
-    let (endpoint, conn) = rt.block_on(connect(socket, role, auth, emitted.clone()))?;
+    let budget = matches!(auth.mode, b'L' | b'B').then(|| {
+        Arc::new(governor::RateLimiter::direct(limit::quota(limit::rate(
+            auth.run,
+        ))))
+    });
+    let (endpoint, conn) = rt.block_on(connect(socket, role, auth, emitted.clone(), budget))?;
     let q = Datagrams {
         emitted,
         conn,
@@ -283,9 +288,29 @@ pub(super) fn trial(socket: UdpSocket, auth: &Auth) -> Result<()> {
 }
 
 #[cfg(test)]
+pub(super) async fn local_link(
+    auth: &[Auth; 2],
+    caps: [&Arc<governor::DefaultDirectRateLimiter>; 2],
+    wire: [&Arc<AtomicU64>; 2],
+) -> Result<[(Endpoint, Connection); 2]> {
+    let (a, b) = tests::local_pair();
+    let (left, right) = thread::scope(|s| {
+        let left = s.spawn(|| negotiate(&a, &auth[0]));
+        let right = negotiate(&b, &auth[1]);
+        (left.join().unwrap(), right)
+    });
+    let (left, right) = (left?, right?);
+    let (x, y) = tokio::try_join!(
+        connect(a, left, &auth[0], wire[0].clone(), Some(caps[0].clone())),
+        connect(b, right, &auth[1], wire[1].clone(), Some(caps[1].clone()))
+    )?;
+    Ok([x, y])
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    fn local_pair() -> (UdpSocket, UdpSocket) {
+    pub(super) fn local_pair() -> (UdpSocket, UdpSocket) {
         let make = || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let (a, b) = (make(), make());
         for (x, y) in [(&a, &b), (&b, &a)] {
