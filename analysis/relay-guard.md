@@ -34,3 +34,13 @@ $$U_i=\min(t_i+Bp,U_{i+1})-n_i p,\qquad U_{\rm end}=+\infty.$$
 每个下界都另有可执行的因果策略，在无故障和 16 个起点各两条故障路径共 33 种情景中通过。求解器仅使用当时已知的通知、固定好友日历和现有队列。每行的上界与下界相遇，才报告为最优。推导没有覆盖任意故障相位、两端同时失败、拜占庭转发、限流器已有欠账或无限期反复交接。
 
 仓库根目录执行 `python -IB analysis/test_relay_guard.py`，用小整数全时刻枚举检查最早预约，用独立掩码枚举及时间反向排程复核下界。`python -IB analysis/relay_frontier.py` 重建阈值。`python -IB analysis/relay_guard.py` 输出固定档位下能按配置排完的方案。未列出的特定配置未排完，不能据此判定其他策略也做不到。
+
+## 用项目的限流器复核
+
+[Rust 预约器](../research/visibility/clock-link/src/reserved_gate.rs)输入原有额度和不可移动的预约，`place` 为待发内容返回最早的可用纳秒，拒绝时不消耗额度。调用方仍须在实际放行前检查授权、内容和路径，另行处理迟到、写出失败及反馈费用。这个模块只接入了离线示例。
+
+[交叉检查](check_relay_calendar.py)把三档各 33 种可行分支和低 1 B/s 的 351 套必要排程交给 [Rust 示例](../research/visibility/clock-link/examples/relay_calendar.rs)。两个实现的 75,059 次决定逐笔一致。Rust 再按预约时刻用 governor 的虚拟时钟核对 137,340 笔固定及已接受的扣款，全部获准。较低档中即使有一笔被拒，仍会继续尝试后面的工作；被拒说明原先的整组要求无法完成。
+
+在 `research/visibility/clock-link` 内执行 `cargo test --locked --offline --release --example relay_calendar` 和 `cargo build --locked --offline --release --example relay_calendar`。从仓库根目录运行 `python -IB analysis/check_relay_calendar.py <编译得到的示例路径>`。无需套接字或实际等待。
+
+四秒最低值**不能直接用作长期额度**。例如每秒 24,576 B 好友外加 40 × 360 B 常驻舞台至少要 38,976 B/s，38 KiB/s 只有 38,912 B/s。长期还需计入每字节纳秒取整、交接重复周期、桶内余量和跨周期的排队。
