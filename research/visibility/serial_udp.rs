@@ -3,6 +3,8 @@
 use super::*;
 use crate::frame_udp::{self, frame_codec::Frame};
 use std::sync::{atomic::AtomicU64, OnceLock};
+#[path = "nested_udp.rs"]
+pub(crate) mod nested_udp;
 
 const HZ: usize = 90;
 const ALL: usize = FRAMES * K;
@@ -61,6 +63,7 @@ enum Mode {
     Tail,
     Grace(bool),
     Loss,
+    Nested,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -134,8 +137,8 @@ fn measure(
     lanes: usize,
     policy: Policy,
     mode: Mode,
-) {
-    let grace = if matches!(mode, Mode::Grace(true) | Mode::Loss) {
+) -> (Vec<Fate>, Vec<bool>) {
+    let grace = if matches!(mode, Mode::Grace(true) | Mode::Loss | Mode::Nested) {
         TICK
     } else {
         WIDTH
@@ -349,6 +352,14 @@ fn measure(
     let expired: usize = sinks.iter().map(|v| v.2).sum();
     let skipped = if policy == Policy::Skip { expired } else { 0 };
     let out_failed = passed - sent - skipped;
+    if mode == Mode::Nested {
+        assert!(policy == Policy::Skip);
+        assert_eq!(
+            skipped,
+            fate.iter().filter(|&&v| v == Fate::Skipped).count()
+        );
+        return (fate, seven);
+    }
     if mode == Mode::Loss {
         let d = diagnose(&fate);
         assert_eq!(d.groups[0], K);
@@ -388,6 +399,7 @@ fn measure(
         print!("{expired},{skipped},");
     }
     println!("{lanes},{},{failed},{missing},{absent},{overdue},{late_input},{missed},{passed},{gate_floor},{out_failed},{tight},{lost},{late},{count},{min},{run},{final_floor},{groups79},{slack500}",jobs.len());
+    (fate, seven)
 }
 
 fn frames() -> Vec<Frame> {
