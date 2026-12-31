@@ -1,4 +1,5 @@
 //! Short, negotiated synthetic data runs. No discovery, wildcard or peer fallback.
+mod bounds;
 #[allow(dead_code)]
 #[path = "../../frame_udp.rs"]
 mod frame_udp;
@@ -63,6 +64,8 @@ fn socket(c: &Config) -> Result<UdpSocket> {
 
 #[derive(Clone, Copy)]
 struct Slot {
+    group: usize,
+    sample_at: u64,
     at: u64,
     hz: usize,
     width: usize,
@@ -93,6 +96,8 @@ fn schedule() -> Vec<Slot> {
         for lap in 0..4 {
             for &(cycle, start) in &ticks {
                 v.push(Slot {
+                    group: GROUP,
+                    sample_at: (segment as u64 * 4 + lap) * NS + start,
                     at: (segment as u64 * 4 + lap) * NS + start,
                     hz,
                     width,
@@ -112,7 +117,7 @@ fn anchor(slot: usize) -> Anchor {
     }
 }
 fn sample(s: Slot, k: usize) -> Frame {
-    frame_udp::sample(s.cycle * 10000 + GROUP * 8 + k, 90)
+    frame_udp::sample(s.cycle * 10000 + s.group * 8 + k, 90)
 }
 fn encode(s: Slot) -> Vec<u8> {
     let mut p = Vec::with_capacity(12 + s.width * 50);
@@ -121,7 +126,7 @@ fn encode(s: Slot) -> Vec<u8> {
     p.extend_from_slice(&(s.cycle as u32).to_le_bytes());
     p.resize(12 + s.width * 50, 0);
     for (k, buf) in p[12..].chunks_exact_mut(50).enumerate() {
-        pack_fast(&sample(s, k), anchor(GROUP * 8 + k), Tier::B, buf).unwrap();
+        pack_fast(&sample(s, k), anchor(s.group * 8 + k), Tier::B, buf).unwrap();
     }
     p
 }
@@ -133,7 +138,7 @@ fn decode(s: Slot, p: &[u8]) -> bool {
         return false;
     }
     for (k, buf) in p[12..].chunks_exact(50).enumerate() {
-        let Ok((Tier::B, frame)) = unpack_fast(buf, anchor(GROUP * 8 + k)) else {
+        let Ok((Tier::B, frame)) = unpack_fast(buf, anchor(s.group * 8 + k)) else {
             return false;
         };
         let want = sample(s, k);
@@ -215,12 +220,18 @@ fn pct(mut v: Vec<u64>, q: usize) -> Option<u64> {
     Some(v[(v.len() * q - 1) / 100])
 }
 fn run(socket: &dyn Channel, auth: &Auth) -> Result<()> {
-    let slots = schedule();
+    let bounded = matches!(auth.mode, b'T' | b'V');
+    let slots = if bounded {
+        bounds::schedule()
+    } else {
+        schedule()
+    };
     let base = Instant::now();
     let n = slots.len();
     let mut times = vec![(0u64, 0u64, 0u64, false); n];
     let received: Vec<_> = (0..n).map(|_| AtomicU64::new(0)).collect();
     let acks: Vec<_> = (0..n).map(|_| AtomicU64::new(0)).collect();
+    let stamps: Vec<_> = (0..n).map(|_| AtomicU64::new(0)).collect();
     let done = AtomicBool::new(false);
     let ready = AtomicBool::new(false);
     let start = thread::scope(|scope| {
@@ -244,16 +255,22 @@ fn run(socket: &dyn Channel, auth: &Auth) -> Result<()> {
                     }
                     b'R' if p.is_empty() => ready.store(true, Ordering::Release),
                     b'D' if received[i].load(Ordering::Relaxed) == 0 && decode(slots[i], p) => {
-                        received[i].store(elapsed(base), Ordering::Release);
-                        socket.send(&auth.seal(b'A', i, &[]));
+                        let at = elapsed(base);
+                        received[i].store(at, Ordering::Release);
+                        let stamp = at.to_be_bytes();
+                        socket.send(&auth.seal(b'A', i, if bounded { &stamp } else { &[] }));
                     }
-                    b'A' if p.is_empty() => {
-                        let _ = acks[i].compare_exchange(
-                            0,
-                            elapsed(base),
-                            Ordering::AcqRel,
-                            Ordering::Acquire,
-                        );
+                    b'A' if p.len() == if bounded { 8 } else { 0 } => {
+                        let end = elapsed(base);
+                        if acks[i].load(Ordering::Relaxed) == 0 {
+                            if bounded {
+                                stamps[i].store(
+                                    u64::from_be_bytes(p.try_into().unwrap()),
+                                    Ordering::Release,
+                                );
+                            }
+                            acks[i].store(end, Ordering::Release);
+                        }
                     }
                     _ => {}
                 }
@@ -286,7 +303,9 @@ fn run(socket: &dyn Channel, auth: &Auth) -> Result<()> {
         done.store(true, Ordering::Release);
         Ok(start)
     })?;
-    let _ = start;
+    if bounded {
+        return bounds::report(auth, start, &slots, &times, &acks, &stamps, &received);
+    }
     for segment in 0..6 {
         let mut rtt = vec![];
         let mut planned = vec![];
@@ -337,7 +356,7 @@ fn run(socket: &dyn Channel, auth: &Auth) -> Result<()> {
 fn start() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.len() != 3 {
-        return Err("usage: mac|win udp|quic run-number");
+        return Err("usage: mac|win udp|quic|udp-clock|quic-clock run-number");
     }
     let who = match args[0].as_str() {
         "mac" => 0,
@@ -347,6 +366,8 @@ fn start() -> Result<()> {
     let mode = match args[1].as_str() {
         "udp" => b'U',
         "quic" => b'Q',
+        "udp-clock" => b'T',
+        "quic-clock" => b'V',
         _ => return Err("mode"),
     };
     let run_id = args[2].parse::<u8>().map_err(|_| "run number")?;
@@ -354,7 +375,14 @@ fn start() -> Result<()> {
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "clock")?
         .as_secs();
-    if clock + (if mode == b'Q' { 310 } else { 180 }) >= END {
+    if clock
+        + (if matches!(mode, b'Q' | b'V') {
+            310
+        } else {
+            180
+        })
+        >= END
+    {
         return Err("outside test window");
     }
     let c = config()?;
@@ -365,7 +393,7 @@ fn start() -> Result<()> {
         who,
     };
     let socket = socket(&c)?;
-    if mode == b'Q' {
+    if matches!(mode, b'Q' | b'V') {
         tunnel::trial(socket, &auth)
     } else {
         run(&socket, &auth)
