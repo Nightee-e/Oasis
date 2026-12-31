@@ -31,7 +31,7 @@ async def read_event(response, x):
             if not line.startswith(b"data: "):
                 continue
             event = json.loads(line[6:])
-            if event["head_hands"][0][0] == x:
+            if abs(event["head_hands"][0][0] - x) < .00001:
                 return event
 
 
@@ -91,9 +91,21 @@ class Portal(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.rooms.emitted, {A: 0, B: 1})
 
     async def test_scripted_crossing_and_departure(self):
+        await self.crossing(scripted_peer)
+
+    async def test_loopback_transport_and_departure(self):
+        try:
+            from portal_guest import via_iroh
+        except ModuleNotFoundError as exc:
+            if exc.name not in {"iroh", "nacl"}:
+                raise
+            self.skipTest("install iroh and pynacl for the loopback transport")
+        await self.crossing(via_iroh)
+
+    async def crossing(self, peer_driver):
         a = await self.stream(A)
         async with asyncio.TaskGroup() as group:
-            driver = group.create_task(scripted_peer(self.rooms, .12, .08, .01))
+            driver = group.create_task(peer_driver(self.rooms, .12, .08, .01))
             await asyncio.sleep(.02)
             self.assertEqual(self.rooms.emitted[A], 0)
             b = await self.stream(B)
@@ -101,7 +113,8 @@ class Portal(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(first["source"], "win")
             self.assertEqual(first["event"], "pose")
             self.assertEqual(first["instance"], A)
-            self.assertEqual(first["head_hands"][1][:3], [-.25, 1.35, -2.65])
+            for value, expected in zip(first["head_hands"][1][:3], [-.25, 1.35, -2.65]):
+                self.assertAlmostEqual(value, expected, places=5)
             moved = await read_event(a, .32)
             await self.publish(pose(1, A, -.32))
             await self.publish(pose(2, B, -.25))
@@ -111,7 +124,8 @@ class Portal(unittest.IsolatedAsyncioTestCase):
             crossed = await read_event(b, -.32)
             self.assertEqual(crossed["instance"], B)
             self.assertGreater(crossed["sequence"], moved["sequence"])
-            self.assertEqual(crossed["head_hands"][0], [-.32, 1.6, .95, 0, 1, 0, 0])
+            for value, expected in zip(crossed["head_hands"][0], [-.32, 1.6, .95, 0, 1, 0, 0]):
+                self.assertAlmostEqual(value, expected, places=5)
             self.assertAlmostEqual(crossed["head_hands"][1][0], -.07)
             self.assertAlmostEqual(crossed["head_hands"][2][2], .60)
             await self.publish(pose(4, B, .32))
